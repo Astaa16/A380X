@@ -411,6 +411,21 @@ static void xpkit_log_health(double now) {
         snprintf(line,sizeof(line),"A380X xp-kit helper error #%u: %s\n",errors,text);
         XPLMDebugString(line); last_errors=errors;
     }
+    /* Electrical sources whenever a generator's availability or the in-flight discrete changes. */
+    {
+        static int last_sources=-1;
+        const A380XElnState *e=&eln.st;
+        int sources=e->in_flight_lsw1<<6|e->apu_gen_avail[0]<<4|e->apu_gen_avail[1]<<5;
+        for(v=0;v<4;++v) sources|=(e->gen_avail[v]!=0)<<v;
+        if(sources!=last_sources) {
+            snprintf(line,sizeof(line),"A380X elec sources: IAS %.0f kt in_flight %d | N2 %.1f %.1f %.1f %.1f %% | "
+                     "VFG Hz %.0f %.0f %.0f %.0f avail %d%d%d%d | APU gen avail %d%d (APU N %.0f)\n",
+                     eln.in.ias_kt,e->in_flight_lsw1,eln.in.eng_n2[0],eln.in.eng_n2[1],eln.in.eng_n2[2],eln.in.eng_n2[3],
+                     e->gen_hz[0],e->gen_hz[1],e->gen_hz[2],e->gen_hz[3],e->gen_avail[0]!=0,e->gen_avail[1]!=0,
+                     e->gen_avail[2]!=0,e->gen_avail[3]!=0,e->apu_gen_avail[0]!=0,e->apu_gen_avail[1]!=0,eln.in.apu_n);
+            XPLMDebugString(line); last_sources=sources;
+        }
+    }
     for(v=0;v<4;++v) {
         int state=a380x_power_du_state(dus[v]);
         if(state!=last_du[v]) {
