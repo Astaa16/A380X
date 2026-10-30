@@ -280,6 +280,7 @@ static void xpkit_guidance_words(XpKitJson *j) {
 #include "a380x_xpkit_nd_data.inc"
 #include "a380x_xpkit_mfd.inc"
 #include "a380x_xpkit_sd.inc"
+static void xpkit_log_health(double now);
 static void xpkit_update(void) {
     if(!xpkit_shared || !xpkit_pid) return;
 #if APL
@@ -373,8 +374,52 @@ static void xpkit_update(void) {
     xpkit_health[17]=atomic_load(&xpkit_shared->ready[6])&&atomic_load(&xpkit_shared->frame_seq[6])>0&&now-xpkit_shared->frame_time[6]<1.0;
     if(sda.device&&mfda_av.loaded&&atomic_load(&xpkit_shared->frame_seq[6])!=xpkit_uploaded[6])mfda_av.needs_drawing(sda.device);
     xpkit_pfd_poll();
+    xpkit_log_health(now);
     if(!xpkit_logged && xpkit_health[1] && xpkit_health[2]) {
         XPLMDebugString("A380X xp-kit: BOTH FlyByWire library PFDs active (768x1024 cockpit devices, atlas fallback).\n"); xpkit_logged=1;
+    }
+}
+/* Log.txt diagnostics for the cockpit displays: helper errors (otherwise only in the
+ * helper's stderr), each view's readiness / frame count / frame age when its live state
+ * changes and every 10 s for the first 3 minutes, and PFD/ND display-unit power changes. */
+static void xpkit_log_health(double now) {
+    static const char *names[XPKIT_VIEWS]={"CAPT PFD","F/O PFD","CAPT ND","F/O ND","CAPT MFD","F/O MFD","SD"};
+    static const int live_index[XPKIT_VIEWS]={1,2,6,7,13,14,17};
+    static const int dus[4]={A380X_ELN_DU_CAPT_PFD,A380X_ELN_DU_FO_PFD,A380X_ELN_DU_CAPT_ND,A380X_ELN_DU_FO_ND};
+    static int last_live[XPKIT_VIEWS]={-1,-1,-1,-1,-1,-1,-1},last_du[4]={-9,-9,-9,-9};
+    static unsigned last_errors;
+    static double started,next_report;
+    char line[640];
+    int changed=0,len,v;
+    if(!started)started=now;
+    for(v=0;v<XPKIT_VIEWS;++v) if(xpkit_health[live_index[v]]!=last_live[v]) { changed=1; last_live[v]=xpkit_health[live_index[v]]; }
+    if(changed || (now-started<180.0 && now>=next_report)) {
+        next_report=now+10.0;
+        len=snprintf(line,sizeof(line),"A380X xp-kit health t=%.0fs:",now-started);
+        for(v=0;v<XPKIT_VIEWS && len>0 && len<(int)sizeof(line);++v)
+            len+=snprintf(line+len,sizeof(line)-(size_t)len," %s %s ready=%u frames=%u age=%.1fs;",names[v],
+                xpkit_health[live_index[v]]?"LIVE":"fallback",(unsigned)atomic_load(&xpkit_shared->ready[v]),
+                (unsigned)atomic_load(&xpkit_shared->frame_seq[v])/2,
+                atomic_load(&xpkit_shared->frame_seq[v])?now-xpkit_shared->frame_time[v]:-1.0);
+        if(len>0 && len<(int)sizeof(line)-1) { line[len]='\n'; line[len+1]=0; } else line[sizeof(line)-2]='\n';
+        XPLMDebugString(line);
+    }
+    unsigned errors=(unsigned)atomic_load_explicit(&xpkit_shared->errors,memory_order_acquire);
+    if(errors!=last_errors) {
+        char text[sizeof(xpkit_shared->error)];
+        memcpy(text,xpkit_shared->error,sizeof(text)); text[sizeof(text)-1]=0;
+        snprintf(line,sizeof(line),"A380X xp-kit helper error #%u: %s\n",errors,text);
+        XPLMDebugString(line); last_errors=errors;
+    }
+    for(v=0;v<4;++v) {
+        int state=a380x_power_du_state(dus[v]);
+        if(state!=last_du[v]) {
+            int side=v&1,unit=v<2?DU_PFD:DU_ND;
+            snprintf(line,sizeof(line),"A380X display power: %s state %d -> %d (DU knob %.2f, display_valid %d)\n",
+                     names[v],last_du[v],state,(double)du_channels[side*DU_CHANNELS_PER_SIDE+unit].level,
+                     refs.side[side].display_valid);
+            XPLMDebugString(line); last_du[v]=state;
+        }
     }
 }
 static int xpkit_draw_view(int side,float x,float y,float width,float height) {
