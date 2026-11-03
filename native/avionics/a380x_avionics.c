@@ -451,6 +451,25 @@ static void du_dim_display(int side, int unit, float x, float y, float width, fl
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
 
+/* TEMP DIAG (A380X_ATLAS_MARKER builds only): paint the panel-atlas PFD/ND copies solid green /
+ * magenta instead of the display, so the 3D cockpit shows whether those copies are what is seen. */
+#if defined(A380X_ATLAS_MARKER)
+static void atlas_marker(float x, float y, float w, float h, float r, float g, float b)
+{
+    XPLMSetGraphicsState(0, 0, 0, 0, 0, 0, 0);
+    glColor4f(r, g, b, 1.0f);
+    glBegin(GL_QUADS);
+    glVertex2f(x, y); glVertex2f(x + w, y); glVertex2f(x + w, y + h); glVertex2f(x, y + h);
+    glEnd();
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+}
+#define ATLAS_PFD(side, x, y) atlas_marker(x, y, 320.0f, 416.0f, 0.0f, 1.0f, 0.0f)
+#define ATLAS_ND(side, x, y) atlas_marker(x, y, 180.0f, 234.0f, 1.0f, 0.0f, 1.0f)
+#else
+#define ATLAS_PFD(side, x, y) do { if (!xpkit_draw(side, x, y)) draw_pfd(&refs.side[side], x, y, (side) ? "F/O" : "CAPT"); } while (0)
+#define ATLAS_ND(side, x, y) do { if (!xpkit_draw_nd(side, x, y)) draw_nd(&refs.side[side], x, y, (side) ? "F/O" : "CAPT"); } while (0)
+#endif
+
 static int draw_panel(XPLMDrawingPhase phase, int before, void *refcon)
 {
     int side_index;
@@ -478,19 +497,19 @@ static int draw_panel(XPLMDrawingPhase phase, int before, void *refcon)
     /* With a bound 768x1024 PFD cockpit device (xp-kit builds) the device
      * presents the PFD and covers this atlas region: skip the atlas work. */
     if (xpkit_pfd_atlas_needed(0)) {
-        if (!xpkit_draw(0, 0.0f, 32.0f)) draw_pfd(&refs.side[0], 0.0f, 32.0f, "CAPT");
+        ATLAS_PFD(0, 0.0f, 32.0f);
         cds_overlay(A380X_ELN_DU_CAPT_PFD, 0.0f, 32.0f, 320.0f, 416.0f);
         du_dim_display(0, DU_PFD, 0.0f, 32.0f, 320.0f, 416.0f);
     }
     if (xpkit_pfd_atlas_needed(1)) {
-        if (!xpkit_draw(1, 704.0f, 32.0f)) draw_pfd(&refs.side[1], 704.0f, 32.0f, "F/O");
+        ATLAS_PFD(1, 704.0f, 32.0f);
         cds_overlay(A380X_ELN_DU_FO_PFD, 704.0f, 32.0f, 320.0f, 416.0f);
         du_dim_display(1, DU_PFD, 704.0f, 32.0f, 320.0f, 416.0f);
     }
-    if (!xpkit_draw_nd(0,328.0f,230.0f)) draw_nd(&refs.side[0], 328.0f, 230.0f, "CAPT");
+    ATLAS_ND(0, 328.0f, 230.0f);
     cds_overlay(A380X_ELN_DU_CAPT_ND, 328.0f, 230.0f, 180.0f, 234.0f);
     du_dim_display(0, DU_ND, 328.0f, 230.0f, 180.0f, 234.0f);
-    if (!xpkit_draw_nd(1,516.0f,230.0f)) draw_nd(&refs.side[1], 516.0f, 230.0f, "F/O");
+    ATLAS_ND(1, 516.0f, 230.0f);
     cds_overlay(A380X_ELN_DU_FO_ND, 516.0f, 230.0f, 180.0f, 234.0f);
     du_dim_display(1, DU_ND, 516.0f, 230.0f, 180.0f, 234.0f);
     EwdData filtered_ewd;sda_filter_ewd(&filtered_ewd,&ewd);

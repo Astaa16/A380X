@@ -680,7 +680,7 @@ def main() -> None:
               "-DXPLM200=1", "-DXPLM210=1", "-DXPLM300=1", "-DXPLM400=1", "-DXPLM410=1",
               *mfd_page_flags, "-I", str(headers)]
     mac = output / "mac.xpl"
-    run([clang, *common, *(["-DA380X_XPKIT=1"] if args.xpkit else []), "-DAPL=1", "-arch", "arm64", "-arch", "x86_64",
+    run([clang, *common, *(["-DA380X_XPKIT=1"] if args.xpkit else []), *(["-DA380X_ATLAS_MARKER=1"] if __import__("os").environ.get("A380X_ATLAS_MARKER") else []), "-DAPL=1", "-arch", "arm64", "-arch", "x86_64",
          "-mmacosx-version-min=11.0", "-dynamiclib", str(PLUGIN), str(CORE), str(EFB), str(GUIDANCE), str(ADIRS),
          *map(str, ELEC_NETWORK_SOURCES), *map(str, FWS_SOURCES),
          *map(str, MFD_SOURCES), *mac_laws, "-lc++",
