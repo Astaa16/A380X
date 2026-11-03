@@ -3,6 +3,7 @@
  * with the MFD, not its mouse queue, menus, WebKit transport or page controller.
  */
 #include "a380x_du_scale.h"
+#include "a380x_avionics_popup.h"
 #include "a380x_sd.h"
 #include "a380x_ecam_button.h"
 #include "a380x_elec_power.h"
@@ -265,7 +266,7 @@ static int sda_init(void)
         XPLMCreateAvionics_t p;memset(&p,0,sizeof(p));p.structSize=sizeof(p);
         p.screenWidth=A380X_MFD_PX(MFD_W);p.screenHeight=A380X_MFD_PX(MFD_H);
         p.bezelWidth=A380X_MFD_PX(MFD_W);p.bezelHeight=A380X_MFD_PX(MFD_H);
-        p.drawOnDemand=1;p.drawCallback=sda_screen_draw;p.deviceID=SDA_DEVICE;
+        p.drawOnDemand=1;p.drawCallback=sda_screen_draw;p.bezelDrawCallback=a380x_black_bezel;p.deviceID=SDA_DEVICE;
         p.deviceName="A380X ECAM System Display";
         sda.device=mfda_av.create(&p);
         if(sda.device) mfda_av.needs_drawing(sda.device);
