@@ -404,6 +404,29 @@ static void xpkit_log_health(double now) {
         if(len>0 && len<(int)sizeof(line)-1) { line[len]='\n'; line[len+1]=0; } else line[sizeof(line)-2]='\n';
         XPLMDebugString(line);
     }
+    /* ND cockpit devices: linked to their OBJ quads?, how often X-Plane really drew them, what they presented. */
+    {
+        static double next_nd;
+        if(now>=next_nd && now-started<180.0) {
+            next_nd=now+10.0;
+            XPLMDataRef seen=XPLMFindDataRef("a380x/xp12/xpkit/nd_devices_active");
+            XPLMDataRef seen_pfd=XPLMFindDataRef("a380x/xp12/xpkit/pfd_devices_active");
+            char owner[96];
+            snprintf(owner,sizeof(owner)," | X-Plane reads nd_devices_active=%d (ours %d) pfd_devices_active=%d",
+                     seen?XPLMGetDatai(seen):-1,seen==xpkit_health_refs[10],seen_pfd?XPLMGetDatai(seen_pfd):-1);
+            snprintf(line,sizeof(line),"A380X ND devices: created %d/%d active=%d bound %d/%d | device draws %llu/%llu "
+                     "uploads %llu/%llu | presented %u/%u of uploaded %u/%u | input on %d/%d\n",
+                     xpkit_nd[0].device!=NULL,xpkit_nd[1].device!=NULL,xpkit_health[10],xpkit_health[11],xpkit_health[12],
+                     (unsigned long long)atomic_load(&xpkit_shared->nd_profile[0].draw_count),
+                     (unsigned long long)atomic_load(&xpkit_shared->nd_profile[1].draw_count),
+                     (unsigned long long)atomic_load(&xpkit_shared->nd_profile[0].upload_count),
+                     (unsigned long long)atomic_load(&xpkit_shared->nd_profile[1].upload_count),
+                     xpkit_nd[0].presented_frame,xpkit_nd[1].presented_frame,xpkit_uploaded[2],xpkit_uploaded[3],
+                     xpkit_nd_input_on(&xpkit_nd[0]),xpkit_nd_input_on(&xpkit_nd[1]));
+            { size_t len=strlen(line); if(len>0 && line[len-1]=='\n') line[len-1]=0; }
+            XPLMDebugString(line); XPLMDebugString(owner); XPLMDebugString("\n");
+        }
+    }
     unsigned errors=(unsigned)atomic_load_explicit(&xpkit_shared->errors,memory_order_acquire);
     if(errors!=last_errors) {
         char text[sizeof(xpkit_shared->error)];
