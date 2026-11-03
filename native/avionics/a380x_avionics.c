@@ -463,11 +463,11 @@ static void atlas_marker(float x, float y, float w, float h, float r, float g, f
     glEnd();
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 }
-#define ATLAS_PFD(side, x, y) ((void)xpkit_draw, atlas_marker(x, y, 320.0f, 416.0f, 0.0f, 1.0f, 0.0f))
-#define ATLAS_ND(side, x, y) ((void)xpkit_draw_nd, atlas_marker(x, y, 180.0f, 234.0f, 1.0f, 0.0f, 1.0f))
+#define ATLAS_PFD(du_side, x, y) ((void)xpkit_draw, atlas_marker(x, y, 320.0f, 416.0f, 0.0f, 1.0f, 0.0f))
+#define ATLAS_ND(du_side, x, y) ((void)xpkit_draw_nd, atlas_marker(x, y, 180.0f, 234.0f, 1.0f, 0.0f, 1.0f))
 #else
-#define ATLAS_PFD(side, x, y) do { if (!xpkit_draw(side, x, y)) draw_pfd(&refs.side[side], x, y, (side) ? "F/O" : "CAPT"); } while (0)
-#define ATLAS_ND(side, x, y) do { if (!xpkit_draw_nd(side, x, y)) draw_nd(&refs.side[side], x, y, (side) ? "F/O" : "CAPT"); } while (0)
+#define ATLAS_PFD(du_side, x, y) do { if (!xpkit_draw(du_side, x, y)) draw_pfd(&refs.side[du_side], x, y, (du_side) ? "F/O" : "CAPT"); } while (0)
+#define ATLAS_ND(du_side, x, y) do { if (!xpkit_draw_nd(du_side, x, y)) draw_nd(&refs.side[du_side], x, y, (du_side) ? "F/O" : "CAPT"); } while (0)
 #endif
 
 static int draw_panel(XPLMDrawingPhase phase, int before, void *refcon)
