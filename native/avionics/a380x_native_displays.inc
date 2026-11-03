@@ -18,6 +18,8 @@
  */
 #include "a380x_du_scale.h"
 
+#include "a380x_avionics_popup.h"
+
 #if !defined(A380X_XPKIT)
 
 /* 768x1024 logical layout; the devices are A380X_PFD_SCALE / A380X_ND_SCALE times denser (a380x_du_scale.h). */
@@ -133,8 +135,11 @@ static int native_display_touch(int x, int y, XPLMMouseStatus phase, void *refco
 {
     NativeDisplay *d = refcon;
     (void)x; (void)y;
-    if (phase == xplm_MouseUp && plugin_enabled && d->device && mfda_av.loaded)
-        mfda_av.set_popup_visible(d->device, !mfda_av.is_popup_visible(d->device));
+    if (phase == xplm_MouseUp && plugin_enabled && d->device && mfda_av.loaded) {
+        int show = !mfda_av.is_popup_visible(d->device);
+        if (show) a380x_fit_popup(d->device, d->side, mfda_av.get_geometry, mfda_av.set_geometry);
+        mfda_av.set_popup_visible(d->device, show);
+    }
     return 1;
 }
 static int native_display_right(int x, int y, XPLMMouseStatus phase, void *refcon)
