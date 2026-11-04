@@ -427,6 +427,29 @@ static void xpkit_log_health(double now) {
             XPLMDebugString(line); XPLMDebugString(owner); XPLMDebugString("\n");
         }
     }
+    /* Overhead annunciators: ANN LT position, lit legend count, lamp supply and DC buses whenever any
+     * of them changes (at most once a second), plus a few sample legends. */
+    {
+        static double next_ovhd;
+        static int last_ann=-9,last_lit=-9,last_dc=-9;
+        static XPLMDataRef r[9];
+        static const char *const rn[9]={"a380x/xp12/ovhd/ann_lt","a380x/xp12/ovhd/lamp_count",
+            "a380x/xp12/ovhd/settings/lamp_supply","a380x/xp12/elec/bus/dc_ess_powered","a380x/xp12/elec/bus/dc1_powered",
+            "a380x/xp12/elec/bus/dc2_powered","a380x/xp12/ovhd/lamp/pack1_lower","a380x/xp12/ovhd/lamp/apu_master_lower",
+            "a380x/xp12/elec/lamp/bat1_lower"};
+        int i,ann,lit,dc;
+        for(i=0;i<9;++i) if(!r[i]) r[i]=XPLMFindDataRef(rn[i]);
+        ann=r[0]?XPLMGetDatai(r[0]):-1; lit=r[1]?XPLMGetDatai(r[1]):-1;
+        dc=(r[3]&&XPLMGetDatai(r[3]))|((r[4]&&XPLMGetDatai(r[4]))<<1)|((r[5]&&XPLMGetDatai(r[5]))<<2);
+        if(now>=next_ovhd && (ann!=last_ann || lit!=last_lit || dc!=last_dc)) {
+            next_ovhd=now+1.0; last_ann=ann; last_lit=lit; last_dc=dc;
+            snprintf(line,sizeof(line),"A380X OVHD lamps t=%.0fs: ANN LT %s (%d), %d legends lit, supply %d, DC ESS %d DC1 %d DC2 %d;"
+                     " PACK 1 OFF %.2f, APU MASTER ON %.2f, ELEC BAT 1 OFF %.2f\n",now-started,
+                     ann==0?"TEST":ann==1?"BRT":ann==2?"DIM":"?",ann,lit,r[2]?XPLMGetDatai(r[2]):-1,dc&1,(dc>>1)&1,(dc>>2)&1,
+                     r[6]?XPLMGetDataf(r[6]):-1.0f,r[7]?XPLMGetDataf(r[7]):-1.0f,r[8]?XPLMGetDataf(r[8]):-1.0f);
+            XPLMDebugString(line);
+        }
+    }
     unsigned errors=(unsigned)atomic_load_explicit(&xpkit_shared->errors,memory_order_acquire);
     if(errors!=last_errors) {
         char text[sizeof(xpkit_shared->error)];
