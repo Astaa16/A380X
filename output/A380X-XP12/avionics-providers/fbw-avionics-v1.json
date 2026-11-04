@@ -1923,11 +1923,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "580460f09f1a7e66ab4e244c89bf437fe24516ce1d179a0f55743ec27e5e0bbb"
+      "sha256": "8c47c746d5663baad00966e51ec77494f05718e6f5686080d21592ebf4345892"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "393f1b93013cd5a81b4cfc7762dd8f6928893ae09659aa7df5a0596919cb5927"
+      "sha256": "5d1875ed048af36ee12b5916403d53f9be73b2ce784bfee1a4cd663dc3cb158c"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "5514b7afefd7660f70f1387564f423c9b64d42415c3cc07fc6f1ed8cb519f914"
+      "sha256": "668993fc1f189c92c906da4c26a35282b2737ffc0142c14a714494bf7cf51be1"
     }
   ],
   "runtime_tested": false,
