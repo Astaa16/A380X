@@ -1923,11 +1923,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "fd490c87a5ed9dcbbb237916f67fbbce1f3a1e9d69ad765d75196a804291c41d"
+      "sha256": "580460f09f1a7e66ab4e244c89bf437fe24516ce1d179a0f55743ec27e5e0bbb"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "c181af854471f330ddf612a52ef00a993d20ad0ff612a4a3af33988995ddb299"
+      "sha256": "393f1b93013cd5a81b4cfc7762dd8f6928893ae09659aa7df5a0596919cb5927"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "662aaf08c0db4e3e1192fe4d9a7edbf495e7096909df23f23d7503a7f24f5f2f"
+      "sha256": "5514b7afefd7660f70f1387564f423c9b64d42415c3cc07fc6f1ed8cb519f914"
     }
   ],
   "runtime_tested": false,
@@ -2780,6 +2780,14 @@
       "a380x/xp12/kccu/first_officer/clrinfo_pressed",
       "a380x/xp12/kccu/first_officer/rewind_pressed",
       "a380x/xp12/kccu/first_officer/forward_pressed",
+      "a380x/xp12/eng_master/lamp/fire1",
+      "a380x/xp12/eng_master/lamp/fault1",
+      "a380x/xp12/eng_master/lamp/fire2",
+      "a380x/xp12/eng_master/lamp/fault2",
+      "a380x/xp12/eng_master/lamp/fire3",
+      "a380x/xp12/eng_master/lamp/fault3",
+      "a380x/xp12/eng_master/lamp/fire4",
+      "a380x/xp12/eng_master/lamp/fault4",
       "a380x/xp12/lighting/captain_console_floor",
       "a380x/xp12/oit/captain_side",
       "a380x/xp12/lighting/first_officer_console_floor",
@@ -3044,6 +3052,28 @@
       "a380x/xp12/glareshield/stick_takeover_right_pressed",
       "a380x/xp12/cockpit/captain_side_handle",
       "a380x/xp12/cockpit/first_officer_side_handle",
+      "a380x/xp12/efis/captain/lamp/cstr",
+      "a380x/xp12/efis/captain/lamp/wpt",
+      "a380x/xp12/efis/captain/lamp/vord",
+      "a380x/xp12/efis/captain/lamp/ndb",
+      "a380x/xp12/efis/captain/lamp/arpt",
+      "a380x/xp12/efis/captain/lamp/vor",
+      "a380x/xp12/efis/captain/lamp/adf",
+      "a380x/xp12/efis/captain/lamp/wx",
+      "a380x/xp12/efis/captain/lamp/terr",
+      "a380x/xp12/efis/captain/lamp/traf",
+      "a380x/xp12/efis/captain/lamp/taxi",
+      "a380x/xp12/efis/first_officer/lamp/cstr",
+      "a380x/xp12/efis/first_officer/lamp/wpt",
+      "a380x/xp12/efis/first_officer/lamp/vord",
+      "a380x/xp12/efis/first_officer/lamp/ndb",
+      "a380x/xp12/efis/first_officer/lamp/arpt",
+      "a380x/xp12/efis/first_officer/lamp/vor",
+      "a380x/xp12/efis/first_officer/lamp/adf",
+      "a380x/xp12/efis/first_officer/lamp/wx",
+      "a380x/xp12/efis/first_officer/lamp/terr",
+      "a380x/xp12/efis/first_officer/lamp/traf",
+      "a380x/xp12/efis/first_officer/lamp/taxi",
       "a380x/xp12/efis/captain/pfd_pb_pressed",
       "a380x/xp12/efis/captain/reconf_pb_pressed",
       "a380x/xp12/efis/captain/blank_pb_pressed",
@@ -3173,7 +3203,10 @@
       "a380x/xp12/cockpit/ovhd_pb_035_pressed",
       "a380x/xp12/cockpit/ovhd_pb_037_pressed",
       "a380x/xp12/cockpit/oxygen_tmr_reset_pressed",
+      "a380x/xp12/cockpit/lamp/oxygen_tmr_reset_fault",
+      "a380x/xp12/cockpit/lamp/oxygen_tmr_reset_on",
       "a380x/xp12/cockpit/door_locking_sys_pressed",
+      "a380x/xp12/cockpit/lamp/door_locking_sys_off",
       "a380x/xp12/cockpit/emer_elec_rat_pressed",
       "a380x/xp12/cockpit/ovhd_pa_pressed",
       "a380x/xp12/cockpit/oxygen_mask_man_on_pressed",
@@ -3186,6 +3219,7 @@
       "a380x/xp12/cockpit/calls_all_pressed",
       "a380x/xp12/cockpit/evac_horn_off_pressed",
       "a380x/xp12/cockpit/gnd_hf_datalink_pressed",
+      "a380x/xp12/cockpit/lamp/gnd_hf_datalink_ovrd",
       "a380x/xp12/cockpit/maint_gnd_connection_pressed",
       "a380x/xp12/cockpit/cargo_smoke_test_pressed",
       "a380x/xp12/cockpit/dfdr_event_pressed",
@@ -3368,6 +3402,8 @@
       "a380x/xp12/cockpit/cas_rh_door",
       "a380x/xp12/cockpit/cpt_oxy_fwd_door",
       "a380x/xp12/cockpit/lg_pin_door_door",
+      "a380x/xp12/cockpit/door_locking_sys",
+      "a380x/xp12/cockpit/gnd_hf_datalink",
       "a380x/xp12/wipers/captain_sweep",
       "a380x/xp12/wipers/first_officer_sweep",
       "a380x/xp12/engine/fire_pushbutton"
