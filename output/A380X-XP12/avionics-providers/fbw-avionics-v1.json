@@ -1923,11 +1923,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "8c47c746d5663baad00966e51ec77494f05718e6f5686080d21592ebf4345892"
+      "sha256": "f91825277976a435ba9c20b2ceda83cda5a00c2c81ef33c78e8f8b7ede208173"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "5d1875ed048af36ee12b5916403d53f9be73b2ce784bfee1a4cd663dc3cb158c"
+      "sha256": "59c2845b2bdac8c22310946827017fddab522305f63a43ff8886ecd67d7915b8"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -1967,7 +1967,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "668993fc1f189c92c906da4c26a35282b2737ffc0142c14a714494bf7cf51be1"
+      "sha256": "6322e4c046014b2c46599c1187cc414bb1695a8862b2fc6d8b99a1762ca44ffb"
     }
   ],
   "runtime_tested": false,
@@ -2563,7 +2563,6 @@
       "a380x/xp12/cockpit/captain_keyboard_toggle",
       "a380x/xp12/cockpit/captain_footrest_toggle",
       "a380x/xp12/cockpit/captain_sliding_window_toggle",
-      "a380x/xp12/cockpit/captain_small_shade_toggle",
       "a380x/xp12/cockpit/first_officer_seat_height_up",
       "a380x/xp12/cockpit/first_officer_seat_height_down",
       "a380x/xp12/cockpit/first_officer_seat_fwd_aft_up",
@@ -2579,10 +2578,6 @@
       "a380x/xp12/cockpit/first_officer_keyboard_toggle",
       "a380x/xp12/cockpit/first_officer_footrest_toggle",
       "a380x/xp12/cockpit/first_officer_sliding_window_toggle",
-      "a380x/xp12/cockpit/first_officer_small_shade_toggle",
-      "a380x/xp12/cockpit/sunshade_fwd_lh_toggle",
-      "a380x/xp12/cockpit/sunshade_fwd_rh_toggle",
-      "a380x/xp12/cockpit/sunshade_fwd_ctr_toggle",
       "a380x/xp12/cockpit/aft_oxy_door_toggle",
       "a380x/xp12/cockpit/aft_oit_door_toggle",
       "a380x/xp12/cockpit/cas_lh_door_toggle",
@@ -3380,7 +3375,6 @@
       "a380x/xp12/cockpit/captain_keyboard",
       "a380x/xp12/cockpit/captain_footrest",
       "a380x/xp12/cockpit/captain_sliding_window",
-      "a380x/xp12/cockpit/captain_small_shade",
       "a380x/xp12/cockpit/first_officer_seat_height",
       "a380x/xp12/cockpit/first_officer_seat_fwd_aft",
       "a380x/xp12/cockpit/first_officer_armrest_height",
@@ -3392,10 +3386,6 @@
       "a380x/xp12/cockpit/first_officer_keyboard",
       "a380x/xp12/cockpit/first_officer_footrest",
       "a380x/xp12/cockpit/first_officer_sliding_window",
-      "a380x/xp12/cockpit/first_officer_small_shade",
-      "a380x/xp12/cockpit/sunshade_fwd_lh",
-      "a380x/xp12/cockpit/sunshade_fwd_rh",
-      "a380x/xp12/cockpit/sunshade_fwd_ctr",
       "a380x/xp12/cockpit/aft_oxy_door",
       "a380x/xp12/cockpit/aft_oit_door",
       "a380x/xp12/cockpit/cas_lh_door",
