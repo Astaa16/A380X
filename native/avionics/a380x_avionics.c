@@ -295,6 +295,7 @@ static int xpkit_draw_sd(void);
 #include "a380x_engine_indications.inc"
 #include "a380x_sd_adapter.inc"
 #include "a380x_fms_adapter.inc"
+#include "a380x_perf_adapter.inc"      /* W&B CG, CPNY T.O REQUEST (after the FMS adapter) */
 #include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
@@ -375,6 +376,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     fmsa_update(dt, a380x_power_any(A380X_ELN_BIT(A380X_ELN_DC_ESS) | A380X_ELN_BIT(A380X_ELN_DC1) |
                                     A380X_ELN_BIT(A380X_ELN_DC2), powered)); /* native FMS, before guidance */
     sbu_update();   /* SimBrief fetch / company F-PLN uplink */
+    perf_update();  /* weight & balance: FQMS CG for the FMS below and the FWS */
     memset(&phase_inputs, 0, sizeof(phase_inputs));
     phase_inputs.on_ground = XPLMGetDatai(refs.on_ground) != 0;
     phase_inputs.running_engines = running;
@@ -638,8 +640,10 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         return 0;
     }
     if (fmsa_init()) sbu_init();
+    perf_init();
+    sbu_zfw_source = perf_zfw;
     if (!fmsa_init() || !mfda_init(&fmsa_fms, &fmsa_fms.msgs, &fmsa_host)) {
-        mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); perf_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -704,7 +708,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         rmpa_shutdown();
         sda_shutdown();
         engi_shutdown();
-        mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); perf_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -750,7 +754,7 @@ PLUGIN_API void XPluginStop(void)
     rmpa_shutdown();
     sda_shutdown();
     engi_shutdown();
-    mfda_shutdown(); sbu_shutdown(); fmsa_shutdown();
+    mfda_shutdown(); perf_shutdown(); sbu_shutdown(); fmsa_shutdown();
     adirs_window_shutdown(); adirs_shutdown();
     ewd_font_shutdown();
     terrain_gl_shutdown();

@@ -97,6 +97,7 @@ FCU_DATAREFS = tuple("a380x/xp12/fcu/" + name for name in (
     "athr_armed", "altitude_hold_active",
     "land_active", "flare_active", "rollout_active", "retard_active",
     "go_around_active", "land_capability", "yaw_servo_active",
+    "pitch_command_deg", "pitch_servo", "ths_rate_deg_s", "vertical_mode",
 ))
 FCU_MOTION_DATAREFS = tuple("a380x/xp12/fcu/" + name for name in (
     *(f"{button}_pressed" for button in ("ap1", "ap2", "fd", "athr", "loc", "alt_button",

@@ -1210,6 +1210,20 @@ double a380x_fmgc_climb_distance_nm(double alt_ft, double target_ft, double vs_f
     return t_min * fmax(gs_kt, 60.0) / 60.0;
 }
 
+int a380x_fmgc_vd_trajectory(double alt_ft, double vs_fpm, double gs_kt, double fcu_alt_ft, double d[2], double a[2])
+{
+    const double min_per_nm = 60.0 / fmax(gs_kt, 100.0);
+    if (!isfinite(alt_ft) || !isfinite(vs_fpm)) return 0;
+    d[0] = 0.0; a[0] = alt_ft;
+    if (fabs(vs_fpm) < 100.0) { d[1] = 1.0; a[1] = alt_ft; }
+    else if (isfinite(fcu_alt_ft) && (fcu_alt_ft - alt_ft) * vs_fpm > 0.0) { a[1] = fcu_alt_ft; d[1] = (fcu_alt_ft - alt_ft) / vs_fpm / min_per_nm; }
+    else {   /* along the slope for 160 NM, stopping at the VD scale's 0 / 70000 ft */
+        a[1] = fmin(fmax(alt_ft + vs_fpm * 160.0 * min_per_nm, 0.0), 70000.0);
+        d[1] = fmax((a[1] - alt_ft) / vs_fpm / min_per_nm, 1.0);
+    }
+    return 2;
+}
+
 /* Distance before the destination where the descent profile first reaches alt_ft ahead, NAN. */
 static double profile_reaches(const A380XFmgcOutputs *o, double alt_ft)
 {
@@ -1754,6 +1768,7 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
     double clb_kt = in->econ_climb_kt > 150.0 ? in->econ_climb_kt : 300.0;
     double des_kt = in->descent_speed_kt > 150.0 ? in->descent_speed_kt : 300.0;
     double des_m = in->descent_mach > 0.3 ? in->descent_mach : mach_crz;
+    double clb_cap[A380X_FPLN_MAX_ELEMENTS], clb_k;
     int k, a, dleg, fuel_ok = in->pred_fob_kg > 0.0 && gw > 0.0;
     memset(feed, 0, sizeof *feed);
     feed->hold_speed_kt = NAN;
@@ -1773,6 +1788,19 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
         legs[k].dist_from_aircraft_nm = NAN;
         legs[k].alt_cstr_met = legs[k].spd_cstr_met = 1;
     }
+    /* climb ceiling at each leg: the lowest AT / AT OR BELOW climb constraint at or after it, and the
+     * cruise level (the managed climb levels off below a constraint until it is passed) */
+    {
+        double cap = crz, lo, hi;
+        for (k = (r->count < A380X_FPLN_MAX_ELEMENTS ? r->count : A380X_FPLN_MAX_ELEMENTS) - 1; k >= 0; --k) {
+            if (a380x_fpln_cstr_type_for(&r->el[k]) == A380X_CSTR_CLB && cstr_window(&r->el[k], &lo, &hi) && hi < cap) cap = hi;
+            clb_cap[k] = cap;
+        }
+    }
+    /* climb rate decaying linearly to zero at FMGC_CLIMB_CEILING_FT (the T/C pseudo waypoint's model): the
+     * current rate when climbing, else a nominal 2200 ft/min at sea level */
+    clb_k = in->vs_fpm > 300.0 && !in->on_ground && in->alt_ft < FMGC_CLIMB_CEILING_FT - 1000.0
+        ? in->vs_fpm / (FMGC_CLIMB_CEILING_FT - in->alt_ft) : 2200.0 / FMGC_CLIMB_CEILING_FT;
     for (k = a; k < r->count && k < A380X_FPLN_MAX_ELEMENTS; ++k) {
         const A380XFplnLeg *l = &r->el[k];
         double len, alt = NAN, lo, hi, d2d, mid, tas, tail, leg_gs, spd, trk = in->true_track_deg, w;
@@ -1787,16 +1815,18 @@ void a380x_fmgc_predictions(const A380XFmgc *g, const A380XFlightPlans *fp, cons
         if (!isfinite(len)) break;
         cum += len;
         d2d = isfinite(o->dist_to_dest_nm) ? o->dist_to_dest_nm - cum : NAN;
-        if (o->vnav_valid && isfinite(d2d) && isfinite(o->tod_dist_nm) && d2d <= o->tod_dist_nm && k <= dleg) {
+        if (o->vnav_valid && isfinite(d2d) && k <= dleg &&   /* in DES the T/D is behind (tod_dist_nm NAN) */
+            (in->phase >= PH_DESCENT || (isfinite(o->tod_dist_nm) && d2d <= o->tod_dist_nm))) {
             int j;
             for (j = 1; j < o->profile_count; ++j)
                 if (o->profile[j].leg_index == k) { alt = o->profile[j].alt_ft; break; }
             if (k == dleg) alt = o->profile[0].alt_ft;
             if (isnan(alt)) alt = fmin(alt_prev, crz);
-        } else if (in->phase <= PH_CLIMB && (in->vs_fpm > 300.0 || in->phase <= PH_TAKEOFF || in->on_ground)) {
-            /* climbing: the current rate, or a nominal 2200 ft/min before takeoff */
-            double rate = in->vs_fpm > 300.0 && !in->on_ground ? in->vs_fpm : 2200.0;
-            alt = fmin(crz, alt_prev + rate * len / gs * 60.0);
+        } else if (in->phase <= PH_CLIMB) {
+            /* climbing, also while level at a constraint: the leg's climb time, held below the ceiling */
+            const double c = FMGC_CLIMB_CEILING_FT;
+            alt = alt_prev < c ? c - (c - alt_prev) * exp(-clb_k * len / gs * 60.0) : alt_prev;
+            alt = fmax(alt_prev, fmin(alt, clb_cap[k]));
         } else {
             alt = crz;
         }

@@ -79,12 +79,18 @@ static void test_actual_fbw_demands(void) {
     assert(s.roll_command_deg < -5 && s.roll_servo<0);
     s.selected_altitude_ft=15000;
     cmd(&s,&i,A380X_FCU_VS_ROTATE,30); cmd(&s,&i,A380X_FCU_VS_PULL,0); run(&s,&i,15);
-    printf("FBW VS up: pitch=%.2f servo=%.3f FD=%.2f\n",s.pitch_command_deg,s.pitch_servo,s.fd_pitch_error_deg);
-    assert(s.pitch_command_deg>i.pitch_deg && s.pitch_servo>0);
+    printf("FBW VS up: pitch=%.2f THS rate=%.3f FD=%.2f\n",s.pitch_command_deg,s.ths_rate_deg_s,s.fd_pitch_error_deg);
+    assert(s.pitch_command_deg>i.pitch_deg && s.ths_rate_deg_s>0 && s.pitch_servo==0);   /* the AP pitches on the THS */
+    {   /* a 30 deg-bank turn's yaw rate shows up in body Q; the nose is not moving, so the THS order must not change */
+        A380XGuidanceInputs t=i; double level;
+        a380x_guidance_update(&s,&t,.02); level=s.ths_rate_deg_s;
+        t.roll_deg=30; t.yaw_rate_deg_s=1.0; t.pitch_rate_deg_s=1.0*tan(30*M_PI/180);   /* theta_dot = 0 */
+        a380x_guidance_update(&s,&t,.02); assert(fabs(s.ths_rate_deg_s-level)<.05);
+    }
     cmd(&s,&i,A380X_FCU_ATHR,0); s.selected_speed_knots=280; run(&s,&i,5);
     assert(s.athr_active && s.thrust_mode==A380X_A1A2_SPEED && s.throttle_command>.6);
     cmd(&s,&i,A380X_FCU_ALT_PULL,0); run(&s,&i,2); assert(s.thrust_mode==A380X_A1A2_THR_CLB);
-    cmd(&s,&i,A380X_FCU_AP_DISCONNECT,0); assert(!s.ap1 && s.pitch_servo==0 && s.roll_servo==0);
+    cmd(&s,&i,A380X_FCU_AP_DISCONNECT,0); assert(!s.ap1 && s.pitch_servo==0 && s.roll_servo==0 && s.ths_rate_deg_s==0);
     cmd(&s,&i,A380X_FCU_ATHR_DISCONNECT,0); run(&s,&i,.1); assert(!s.athr_armed && !s.athr_active);
     a380x_guidance_destroy(&s);
 }
@@ -276,7 +282,7 @@ static void test_capture_and_failures(void) {
     i.attitude_valid=1; i.roll_deg=41; cmd(&s,&i,A380X_FCU_AP1,0); assert(!s.ap1);   /* FCOM: bank below 40 deg */
     i.roll_deg=30; cmd(&s,&i,A380X_FCU_AP1,0); assert(s.ap1);
     i.roll_deg=0;
-    i.paused=1; run(&s,&i,.1); assert(s.pitch_servo==0 && s.roll_servo==0);
+    i.paused=1; run(&s,&i,.1); assert(s.pitch_servo==0 && s.roll_servo==0 && s.ths_rate_deg_s==0);
     i.paused=0; i.pitch_deg=NAN; run(&s,&i,.1); assert(!s.ap1 && !s.guidance_valid);
     a380x_guidance_destroy(&s);
 }
@@ -312,8 +318,8 @@ static void test_vertical_and_fpa_signs(void) {
         s.selected_altitude_ft=n?5000:15000;
         cmd(&s,&i,A380X_FCU_VS_ROTATE,n?-30:30); cmd(&s,&i,A380X_FCU_VS_PULL,0);
         run(&s,&i,15);
-        if(n) { down=s.pitch_command_deg; assert(s.fd_pitch_error_deg<0 && s.pitch_servo<0); }
-        else { up=s.pitch_command_deg; assert(s.fd_pitch_error_deg>0 && s.pitch_servo>0); }
+        if(n) { down=s.pitch_command_deg; assert(s.fd_pitch_error_deg<0 && s.ths_rate_deg_s<0); }
+        else { up=s.pitch_command_deg; assert(s.fd_pitch_error_deg>0 && s.ths_rate_deg_s>0); }
         cmd(&s,&i,A380X_FCU_TRK_FPA,0); run(&s,&i,1);
         assert(s.vertical_mode==A380X_B1_FPA);
         assert(n?s.selected_fpa_deg<0:s.selected_fpa_deg>0);
@@ -325,9 +331,9 @@ static void test_vertical_and_fpa_signs(void) {
         A380XGuidanceInputs i=fixture(); A380XGuidanceState s;
         a380x_guidance_init(&s,&i); engage(&s,&i);
         i.altitude_ft+=n?100:-100; i.pressure_altitude_ft=i.altitude_ft; run(&s,&i,15);
-        printf("FBW ALT %s: pitch=%.3f FD=%.3f servo=%.3f\n",n?"above":"below",s.pitch_command_deg,s.fd_pitch_error_deg,s.pitch_servo);
+        printf("FBW ALT %s: pitch=%.3f FD=%.3f THS rate=%.3f\n",n?"above":"below",s.pitch_command_deg,s.fd_pitch_error_deg,s.ths_rate_deg_s);
         assert(n?s.fd_pitch_error_deg<0:s.fd_pitch_error_deg>0);
-        assert(n?s.pitch_servo<0:s.pitch_servo>0);
+        assert(n?s.ths_rate_deg_s<0:s.ths_rate_deg_s>0);
         a380x_guidance_destroy(&s);
     }
 }
@@ -347,10 +353,12 @@ static void test_ils_magnetic_reference(void) {
 static void test_closed_loop_plant(void) {
     /* Synthetic actuator/airframe response, NOT an X-Plane A380 flight model:
      * inertial pitch/roll acceleration, coordinated turns, 3s vertical lag.
+     * Pitch: the short-period model fitted to a logged A380X climb (per deg of elevator = 30 deg x yoke,
+     * of THS from trim, of alpha from the 3 deg trim alpha, and per deg/s of pitch rate).
      * Regression proves bounded closed-loop feedback and mode convergence. */
     for(int direction=-1;direction<=1;direction+=2) {
         A380XGuidanceInputs i=fixture(); A380XGuidanceState s;
-        double max_bank=0,overshoot=0,target=10000+direction*1000;
+        double max_bank=0,overshoot=0,target=10000+direction*1000,ths=0;
         a380x_guidance_init(&s,&i); engage(&s,&i);
         cmd(&s,&i,A380X_FCU_HDG_ROTATE,direction*90);
         cmd(&s,&i,A380X_FCU_ALT_ROTATE,direction*10);
@@ -359,7 +367,8 @@ static void test_closed_loop_plant(void) {
         for(int n=0;n<18000;n++) {
             a380x_guidance_update(&s,&i,.02);
             assert(s.ap1 && s.guidance_valid);
-            i.pitch_rate_deg_s+=(3*s.pitch_servo-.7*i.pitch_rate_deg_s)*.02;
+            ths+=s.ths_rate_deg_s*.02;
+            i.pitch_rate_deg_s+=(80*s.pitch_servo+7.4*ths-3.7*i.pitch_rate_deg_s-5.25*(i.alpha_deg-3))*.02;
             i.roll_rate_deg_s+=(10*s.roll_servo-i.roll_rate_deg_s)*.02;
             i.pitch_deg+=i.pitch_rate_deg_s*.02; i.roll_deg+=i.roll_rate_deg_s*.02;
             i.heading_deg=fmod(i.heading_deg+9.80665*tan(i.roll_deg*.0174532925)/
@@ -412,7 +421,7 @@ static void test_frame_timing_and_invalid_data(void) {
     for(int n=0;n<12;n++) a380x_guidance_update(&s,&i,.5);
     assert(fabs(s.airborne_seconds-6)<1e-6);
     cmd(&s,&i,A380X_FCU_AP1,0); assert(s.ap1);
-    i.paused=1; a380x_guidance_update(&s,&i,.5); assert(s.ap1 && s.pitch_servo==0);
+    i.paused=1; a380x_guidance_update(&s,&i,.5); assert(s.ap1 && s.pitch_servo==0 && s.ths_rate_deg_s==0);
     assert(fabs(s.airborne_seconds-6)<1e-6);
     i.paused=0; i.pitch_rate_deg_s=NAN; a380x_guidance_update(&s,&i,.02);
     assert(!s.ap1 && !s.guidance_valid);
@@ -421,6 +430,13 @@ static void test_frame_timing_and_invalid_data(void) {
     cmd(&s,&i,A380X_FCU_LOC,0); run(&s,&i,1);
     assert(s.loc_armed && s.guidance_valid && s.lateral_mode==A380X_C1_HDG);
     i.tas_knots=NAN; run(&s,&i,.1); assert(!s.guidance_valid);
+    a380x_guidance_destroy(&s);
+    /* a 1.03 s simulator stall (user log) keeps the AP; a > 5 s gap disconnects it */
+    i=fixture(); a380x_guidance_init(&s,&i); engage(&s,&i);
+    { double t0=s.simulation_seconds; a380x_guidance_update(&s,&i,1.033);
+      assert(s.ap1 && s.guidance_valid && s.drop_reason==A380X_DROP_NONE && fabs(s.simulation_seconds-t0-.1)<1e-9); }
+    run(&s,&i,1); assert(s.ap1);
+    a380x_guidance_update(&s,&i,5.5); assert(!s.ap1 && s.drop_reason==A380X_DROP_TIME_STEP);
     a380x_guidance_destroy(&s);
 }
 static void test_gs_sign(void) {

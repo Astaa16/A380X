@@ -268,6 +268,13 @@ static void landing_modes(A380XGuidanceState *s, const A380XGuidanceInputs *i, d
         l->flare_active ? A380X_BC1_FLARE : A380X_BC1_LAND;
 }
 
+/* The AP pitches with the elevator (yoke servo) only on the ground, in FLARE / ROLL OUT and in SRS go-around:
+ * attitude changes within seconds; elsewhere it flies on the THS (a380x_guidance.c). */
+static int landing_elevator_pitch(const A380XGuidanceState *s, const A380XGuidanceInputs *i) {
+    const A380XLandingState *l = &s->land;
+    return i->on_ground || (l->land_active && (l->flare_active || l->rollout_active)) ||
+           (l->go_around_active && s->vertical_mode == A380X_B1_SRS);
+}
 /* After the pitch/roll servo: yaw (rudder pedal) channel in ALIGN and ROLL OUT, bounded ground pitch. */
 static void landing_actuators(A380XGuidanceState *s, const A380XGuidanceInputs *i, double dt) {
     A380XLandingState *l = &s->land;

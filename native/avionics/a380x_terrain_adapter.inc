@@ -20,16 +20,28 @@
  *     threat points go to both TerrDisplays (solid yellow / red cells), the start of an alert selects
  *     TERR on both EFIS CPs (pop-up), and nd_data.taws_caution / taws_warning feed the aurals, the
  *     native PFD and the FBW PFD's EGPWS discrete word (a380x_xpkit_terrain.inc).
- * Diagnostics (read-only): a380x/xp12/terrain/... (probe cost, frame time, coverage, pointer, TAWS).
+ *   - WX on ND (docs/ND_WXR.md, core a380x_wxr.h): an ND with WX selected (and the radar available: WXR/TAWS
+ *     SYS 1 or 2, X-Plane's rel_wxr_radar not failed) shows the weather radar picture in the same raster
+ *     (TerrDisplay wx = 1). Its range's weather lattice is sampled with XPLMGetWeatherAtLocation from a
+ *     flight loop of its own BEFORE the flight model (the SDK's rule for that call), WXR_MAX_NODES /
+ *     WXR_BUDGET_S per frame, nearest first.
+ * Diagnostics (read-only): a380x/xp12/terrain/... (probe cost, frame time, coverage, pointer, TAWS),
+ * a380x/xp12/terrain/wxr_... (weather samples, cost, coverage).
  */
 #include "a380x_terrain.h"
 #include "a380x_taws.h"
+#include "a380x_wxr.h"
+#include "XPLMWeather.h"
+#include "XPLMProcessing.h"
 
 #define TERRAIN_LEVELS 4                 /* two ND ranges, the TAWS 10 NM level, one spare */
 #define TERRAIN_FRAME_LIMIT_S 0.0005     /* target: terrain work per simulator frame */
 #define TERRAIN_BUDGET_S 0.0004          /* probing share of it */
 #define TERRAIN_MAX_NODES 512            /* per frame, whatever the clock says */
 #define TERRAIN_BUILD_CELLS 2048         /* raster cells built per ND per frame */
+#define WXR_LEVELS 2                     /* one weather lattice per ND range */
+#define WXR_MAX_NODES 24                 /* weather samples per frame, whatever the clock says */
+#define WXR_BUDGET_S 0.0003              /* weather sampling time per frame */
 
 /* The ND cockpit device of a side (a380x_native_displays.inc: native or xp-kit device). */
 static XPLMAvionicsID terrain_nd_device(int side);
@@ -59,6 +71,12 @@ static struct {
     double taws_at, takeoff_at;
     float taws_track, taws_turn_dps, taws_eval_us, taws_clearance_out, taws_ttc_out, taws_rtc_out, taws_lookahead_out;
     XPLMDataRef refs[32];
+    /* WX */
+    WxrLevel *wx_levels[WXR_LEVELS], *wx_shown[2];
+    XPLMFlightLoopID wx_loop;
+    XPLMDataRef wx_failure, wx_refs[4];
+    int wx_active[2], wx_available, wx_samples_total;
+    float wx_sample_us, wx_coverage[2];
 } terrain;
 
 static double terrain_clock(void)
@@ -201,7 +219,7 @@ static int terrain_pointer_update(int side, const TerrAircraft *ac, double now)
         p->x = A380X_DU_LOGICAL(x, A380X_ND_SCALE);
         p->y = 1023.0f - A380X_DU_LOGICAL(y, A380X_ND_SCALE);
     }
-    p->shown = p->inside && d->on && terr_pointer_target(&d->geo, ac->lat, ac->lon, ac->heading_true, p->x, p->y, &lat, &lon);
+    p->shown = p->inside && d->on && !d->wx && terr_pointer_target(&d->geo, ac->lat, ac->lon, ac->heading_true, p->x, p->y, &lat, &lon);
     if (p->shown) {
         int moved = fabsf(p->x - p->probed_x) > 0.75f || fabsf(p->y - p->probed_y) > 0.75f;
         if ((moved && now - p->probed_at >= 0.15) || now - p->probed_at >= 0.5) {
@@ -286,6 +304,90 @@ static void terrain_taws_update(double now, int available, const TerrLevel *L)
     terrain.taws_rtc_out = terrain.taws.rtc_ft; terrain.taws_lookahead_out = terrain.taws.lookahead_nm;
 }
 
+/* ---- WX on ND ---------------------------------------------------------------------------------- */
+static int wxr_available(void)
+{
+    int sys = survh_state[SURV_WXR_TAWS_SYS];
+    terrain.wx_available = plugin_enabled && sys != 0 && !(terrain.wx_failure && XPLMGetDatai(terrain.wx_failure) == 6);
+    return terrain.wx_available;
+}
+
+static int wxr_side_active(int side)
+{
+    const EfisSide *e = &efis[side];
+    const Side *s = &refs.side[side];
+    return terrain.wx_available && e->wx_requested && !e->terr && !e->zoom && e->mode >= 0 && e->mode <= 3 && s->nd_valid &&
+           s->navigation_valid && s->heading_valid && nd_data.position_valid;
+}
+
+/* The weather lattice of a range (shared by both NDs), following the aircraft. NULL if no memory. */
+static WxrLevel *wxr_level(float range_nm, double lat, double lon, double now, const WxrLevel *keep)
+{
+    int k, slot = -1;
+    for (k = 0; k < WXR_LEVELS; ++k) {
+        WxrLevel *L = terrain.wx_levels[k];
+        if (L && L->used && L->range_nm == range_nm) { wxr_level_follow(L, lat, lon, now); return L; }
+    }
+    for (k = 0; k < WXR_LEVELS; ++k) {
+        WxrLevel *L = terrain.wx_levels[k];
+        if (!L || !L->used) { slot = k; break; }
+        if (L != keep && (slot < 0 || L->last_used < terrain.wx_levels[slot]->last_used)) slot = k;
+    }
+    if (slot < 0) return NULL;
+    if (!terrain.wx_levels[slot] && !(terrain.wx_levels[slot] = malloc(sizeof(WxrLevel)))) return NULL;
+    wxr_level_init(terrain.wx_levels[slot], range_nm, lat, lon, now);
+    return terrain.wx_levels[slot];
+}
+
+/* X-Plane's weather at a node, sampled at the aircraft's altitude (precipitation at altitude, turbulence). */
+static void wxr_probe(WxrWeather *w, double lat, double lon, float altitude_ft)
+{
+    XPLMWeatherInfo_t info;
+    int k;
+    memset(&info, 0, sizeof(info));
+    info.structSize = sizeof(info);
+    XPLMGetWeatherAtLocation(lat, lon, altitude_ft / 3.280839895, &info);
+    memset(w, 0, sizeof(*w));
+    w->precip_alt = info.precip_rate_alt; w->precip_sfc = info.precip_rate; w->turb_alt = info.turbulence_alt;
+    for (k = 0; k < 3 && k < XPLM_NUM_CLOUD_LAYERS; ++k) {
+        w->cl_type[k] = info.cloud_layers[k].cloud_type; w->cl_cov[k] = info.cloud_layers[k].coverage;
+        w->cl_base_ft[k] = (float)(info.cloud_layers[k].alt_base * 3.280839895);
+        w->cl_top_ft[k] = (float)(info.cloud_layers[k].alt_top * 3.280839895);
+    }
+    w->valid = isfinite(w->precip_alt) && isfinite(w->precip_sfc);
+}
+
+/* Before the flight model: the due nodes of the lattices the NDs show, nearest first, within the budget. */
+static void wxr_sample(void)
+{
+    const double start = terrain_clock(), now = TERRAIN_NOW();
+    int k, n = 0, i, j;
+    for (k = 0; k < WXR_LEVELS && n < WXR_MAX_NODES; ++k) {
+        WxrLevel *L = terrain.wx_levels[k];
+        int shown = 0, side;
+        if (!L || !L->used) continue;
+        for (side = 0; side < 2; ++side) shown |= terrain.wx_active[side] && efis[side].range_nm == L->range_nm;
+        while (shown && n < WXR_MAX_NODES && terrain_clock() - start < WXR_BUDGET_S && wxr_level_next(L, now, &i, &j)) {
+            double lat, lon;
+            wxr_level_node(L, i, j, &lat, &lon);
+            wxr_probe(&L->node[j][i], lat, lon, nd_data.altitude_ft);
+            L->probed_at[j][i] = now;
+            ++n;
+        }
+    }
+    if (n) {
+        float per = (float)((terrain_clock() - start) * 1e6 / n);
+        terrain.wx_sample_us = terrain.wx_sample_us > 0.0f ? terrain.wx_sample_us * 0.95f + per * 0.05f : per;
+        terrain.wx_samples_total += n;
+    }
+}
+static float wxr_loop(float since_call, float since_loop, int counter, void *ref)
+{
+    (void)since_call; (void)since_loop; (void)counter; (void)ref;
+    if (plugin_enabled) wxr_sample();
+    return -1.0f;
+}
+
 static void terrain_update(void)
 {
     const double start = terrain_clock(), now = TERRAIN_NOW();
@@ -306,6 +408,8 @@ static void terrain_update(void)
         probe_levels[count++] = taws_level;
     terrain_taws_update(now, taws, taws_level);
     for (side = 0; side < 2; ++side) terrain.active[side] = terrain_side_active(side, taws);
+    wxr_available();
+    for (side = 0; side < 2; ++side) { terrain.wx_active[side] = wxr_side_active(side); terrain.wx_shown[side] = NULL; }
     ac.cutoff_ft = terrain.active[0] || terrain.active[1] ? terrain_cutoff(&ac, now) : -500.0f;
     for (side = 0; side < 2; ++side) {
         int seen = 0;
@@ -316,6 +420,15 @@ static void terrain_update(void)
     }
     for (side = 0; side < 2; ++side) {
         TerrDisplay *d = &nd_data.terrain[side];
+        if (terrain.wx_active[side]) {
+            WxrLevel *W = wxr_level(efis[side].range_nm, ac.lat, ac.lon, now, side ? terrain.wx_shown[0] : NULL);
+            terrain.wx_shown[side] = W;
+            wxr_display_update(d, efis[side].mode, efis[side].range_nm, &ac, W, now, TERRAIN_BUILD_CELLS);
+            terrain.wx_coverage[side] = d->visible_cells ? (float)d->data_cells / (float)d->visible_cells : 0.0f;
+            terrain.coverage[side] = 0.0f;
+            probes += terrain_pointer_update(side, &ac, now);
+            continue;
+        }
         d->threats = terrain.taws_shown; d->threat_count = terrain.taws_shown_count;
         terr_display_update(d, terrain.active[side], efis[side].mode, efis[side].range_nm, &ac, side_level[side], now,
                             TERRAIN_BUILD_CELLS);
@@ -397,6 +510,22 @@ static void terrain_init(void)
             NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, fields[k], NULL);
     }
     for (k = 0; k < 2; ++k) terr_display_reset(&nd_data.terrain[k]);
+    terrain.wx_failure = XPLMFindDataRef("sim/operation/failures/rel_wxr_radar");
+    {
+        static const char *const wx_names[4] = {"a380x/xp12/terrain/wxr_sample_us", "a380x/xp12/terrain/wxr_samples_total",
+                                                "a380x/xp12/terrain/wxr_captain_coverage", "a380x/xp12/terrain/wxr_first_officer_coverage"};
+        void *wx_fields[4] = {&terrain.wx_sample_us, &terrain.wx_samples_total, &terrain.wx_coverage[0], &terrain.wx_coverage[1]};
+        XPLMCreateFlightLoop_t loop = {sizeof(XPLMCreateFlightLoop_t), xplm_FlightLoop_Phase_BeforeFlightModel, wxr_loop, NULL};
+        for (k = 0; k < 4; ++k) {
+            int is_int = k == 1;
+            if (XPLMFindDataRef(wx_names[k])) continue;
+            terrain.wx_refs[k] = XPLMRegisterDataAccessor(wx_names[k], is_int ? xplmType_Int : xplmType_Float, 0,
+                is_int ? terrain_get_int : NULL, NULL, is_int ? NULL : terrain_get_float, NULL,
+                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, wx_fields[k], NULL);
+        }
+        terrain.wx_loop = XPLMCreateFlightLoop(&loop);
+        if (terrain.wx_loop) XPLMScheduleFlightLoop(terrain.wx_loop, -1.0f, 1);
+    }
 }
 
 static void terrain_shutdown(void)
@@ -405,6 +534,9 @@ static void terrain_shutdown(void)
     for (k = 0; k < (int)(sizeof(terrain.refs) / sizeof(terrain.refs[0])); ++k)
         if (terrain.refs[k]) XPLMUnregisterDataAccessor(terrain.refs[k]);
     for (k = 0; k < TERRAIN_LEVELS; ++k) free(terrain.levels[k]);
+    for (k = 0; k < WXR_LEVELS; ++k) free(terrain.wx_levels[k]);
+    for (k = 0; k < 4; ++k) if (terrain.wx_refs[k]) XPLMUnregisterDataAccessor(terrain.wx_refs[k]);
+    if (terrain.wx_loop) XPLMDestroyFlightLoop(terrain.wx_loop);
     if (terrain.probe) XPLMDestroyProbe(terrain.probe);
     memset(&terrain, 0, sizeof(terrain));
     for (k = 0; k < 2; ++k) terr_display_reset(&nd_data.terrain[k]);

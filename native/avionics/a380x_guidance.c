@@ -155,6 +155,14 @@ static void revert_vertical(A380XGuidanceState *s,const A380XGuidanceInputs *i) 
 }
 static void engage_hdg_current(A380XGuidanceState *s,const A380XGuidanceInputs *i);
 #define GUIDANCE_FAULT_HOLD_S 3.0
+#define GUIDANCE_STALL_MAX_S 5.0   /* a longer gap is a reload / reposition, not a stutter */
+/* AP pitch on the THS: deg/s of THS per deg of attitude error and per deg/s of pitch rate, and the rate limit.
+ * Tuned on a pitch model fitted to a logged A380X climb (q, alpha, elevator, THS; 160-330 kt), robust to
+ * 0.5-2x control power, 0.3 s actuator lag and 20-100 ms frames: a 3 deg step settles in about 5 s (12 s,
+ * 12 % overshoot at worst) with no chatter; with the FBW ALT law it holds altitude within 9 ft of overshoot. */
+#define AP_THS_KP 0.8
+#define AP_THS_KD 1.6
+#define AP_THS_RATE_DEG_S 0.5
 const char *a380x_guidance_drop_text(int reason) {
     switch(reason) {
     case A380X_DROP_TIME_STEP: return "invalid simulator time step";
@@ -173,7 +181,7 @@ const char *a380x_guidance_drop_text(int reason) {
 }
 static void disconnect(A380XGuidanceState *s,int warning) {
     if ((s->ap1 || s->ap2) && warning) s->disconnect_seconds=5;
-    s->ap1=0; s->ap2=0; s->pitch_servo=0; s->roll_servo=0; s->pitch_integral=0;
+    s->ap1=0; s->ap2=0; s->pitch_servo=0; s->roll_servo=0; s->pitch_integral=0; s->ths_rate_deg_s=0;
 }
 /* HDG / TRACK on the current heading (track), the basic lateral mode. */
 static void engage_hdg_current(A380XGuidanceState *s,const A380XGuidanceInputs *i) {
@@ -434,12 +442,15 @@ void a380x_guidance_update(A380XGuidanceState *s,const A380XGuidanceInputs *i,do
     A380XB1Message before_capture;
     const A380XIlsInputs *ils;
     if(!s || !i || !s->initialized) return;
-    if(!isfinite(dt) || dt>1) {
+    if(!isfinite(dt) || dt>GUIDANCE_STALL_MAX_S) {
         if(s->ap1 || s->ap2) s->drop_reason=A380X_DROP_TIME_STEP;
         disconnect(s,1); s->athr_active=0; s->guidance_valid=0; return;
     }
+    /* A simulator stall (one frame of 1-5 s: disk, scenery load) is ridden through as one 100 ms step:
+     * integrating seconds of stale inputs would jolt the orders, and dropping the AP is worse. */
+    if(dt>1) dt=.1;
     /* Freeze display/mode state on pause; simulator adapter releases controls. */
-    if(dt<=0 || i->paused) { s->pitch_servo=s->roll_servo=s->land.yaw_servo=0; return; }
+    if(dt<=0 || i->paused) { s->pitch_servo=s->roll_servo=s->land.yaw_servo=s->ths_rate_deg_s=0; return; }
     /* Substep slower frames so timers use elapsed simulation time and the
      * imported filters retain their maximum 100ms integration step. */
     if(dt>.1) {
@@ -649,17 +660,25 @@ void a380x_guidance_update(A380XGuidanceState *s,const A380XGuidanceInputs *i,do
         } else if(s->guidance_valid) s->guidance_fault_seconds=0;
     }
     if(!s->guidance_valid) {
-        s->fd_pitch_error_deg=s->fd_roll_error_deg=0; s->pitch_servo=s->roll_servo=0;
+        s->fd_pitch_error_deg=s->fd_roll_error_deg=0; s->pitch_servo=s->roll_servo=s->ths_rate_deg_s=0;
         s->pitch_integral=0; a380x_fbw_laws_reset(s->fbw_laws);
     } else if(s->ap1 || s->ap2) {
-        /* X-Plane actuator adapter, downstream of FBW attitude commands.
-         * Anti-windup, bounded gains; these require in-simulator tuning. */
+        /* X-Plane actuator adapter, downstream of FBW attitude commands. The AP flies pitch on the THS
+         * alone, the elevator neutral: the yoke servo below limit-cycled against the 0.25 s elevator lag
+         * (0.83 s period, 0.5-2 g, full yoke reversals in a logged climb). The yoke servo stays for FLARE,
+         * SRS go-around, ROLL OUT and the ground, where the THS is too slow (landing_elevator_pitch). */
         double error=s->pitch_command_deg-i->pitch_deg;
-        s->pitch_integral=clamp(s->pitch_integral+error*dt*.0005,-.35,.35);
-        s->pitch_servo=clamp(error*.2-i->pitch_rate_deg_s*.2+s->pitch_integral,-1,1);
+        s->pitch_integral=0;
+        s->pitch_servo=clamp(error*.2-i->pitch_rate_deg_s*.2,-1,1);
+        /* Damp on the attitude rate, not body Q: in a turn Q carries r*sin(bank) and read +0.5 deg/s while
+         * the nose fell (log 2026-12-03), trimming nose-down. */
+        double theta_dot=i->pitch_rate_deg_s*cos(i->roll_deg*RAD)-i->yaw_rate_deg_s*sin(i->roll_deg*RAD);
+        if(!isfinite(theta_dot)) theta_dot=0;
+        s->ths_rate_deg_s=clamp(error*AP_THS_KP-theta_dot*AP_THS_KD,-AP_THS_RATE_DEG_S,AP_THS_RATE_DEG_S);
         s->roll_servo=clamp((s->roll_command_deg-i->roll_deg)*.035-i->roll_rate_deg_s*.025,-1,1);
-    } else { s->pitch_servo=s->roll_servo=0; s->pitch_integral=0; }
+    } else { s->pitch_servo=s->roll_servo=s->ths_rate_deg_s=0; s->pitch_integral=0; }
     landing_actuators(s,i,dt);
+    if(s->ap1 || s->ap2) { if(landing_elevator_pitch(s,i)) s->ths_rate_deg_s=0; else s->pitch_servo=0; }
     {
         int levers_valid=lever_inputs_valid(i), at_takeoff=takeoff_detent(i);
         /* IAS trend for the speed regulator (1 s lag) */

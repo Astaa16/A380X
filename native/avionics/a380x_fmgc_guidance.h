@@ -267,6 +267,11 @@ double a380x_fmgc_idle_gradient_ft_nm(double alt_ft, double speed_limit_alt_ft);
 /* Climb distance to a level at the present V/S (rate falling linearly to zero at a 43000 ft ceiling),
  * NM at gs_kt: the T/C / climb level-off / climb speed-limit pseudo waypoints. */
 double a380x_fmgc_climb_distance_nm(double alt_ft, double target_ft, double vs_fpm, double gs_kt);
+/* VD aircraft trajectory in a selected vertical mode (FCOM DSC-31-20-40-20, solid green): from the aircraft
+ * at the current vertical speed to a level-off at the FCU altitude when it lies ahead in that direction,
+ * else along the current slope for 160 NM (stopping at 0 / 70000 ft); level below 100 ft/min. Points (NM ahead, ft) in d/a, the VD
+ * extends the last one level. Returns the point count (2), 0 without valid data. */
+int a380x_fmgc_vd_trajectory(double alt_ft, double vs_fpm, double gs_kt, double fcu_alt_ft, double d[2], double a[2]);
 /* Hold entry for an arrival track (true) at a hold with inbound course `inbound_true` and turns
  * right (> 0) or left. Sectors relative to the inbound course, right turns: direct -110..+70 deg,
  * teardrop +70..+140, parallel otherwise; within 5 deg of a direct-sector boundary direct is kept,

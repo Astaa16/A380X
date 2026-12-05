@@ -121,6 +121,7 @@ typedef struct {
     double pitch_command_deg, roll_command_deg;
     double fd_pitch_error_deg, fd_roll_error_deg;
     double pitch_servo, roll_servo, throttle_command; /* normalized [-1,1], [0,1] */
+    double ths_rate_deg_s;   /* AP pitch order on the THS, deg/s (+ nose up); pitch_servo is 0 then (a380x_guidance.c) */
     /* Private persistent state; caller must not modify these fields. */
     void *fbw_laws;
     double airborne_seconds, simulation_seconds, capture_seconds, loc_capture_seconds;

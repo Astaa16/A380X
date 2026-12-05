@@ -73,6 +73,8 @@ static FcuPublished fcu_outputs[] = {
     FCUR("athr_armed"), FCUR("altitude_hold_active"),
     FCUR("land_active"), FCUR("flare_active"), FCUR("rollout_active"), FCUR("retard_active"),
     FCUR("go_around_active"), FCUR("land_capability"), FCUR("yaw_servo_active"),
+    /* AP pitch loop internals, read by the flight logger (tools/flight_log) */
+    FCUR("pitch_command_deg"), FCUR("pitch_servo"), FCUR("ths_rate_deg_s"), FCUR("vertical_mode"),
 };
 #undef FCUR
 static float fcu_get_float(void *refcon) { return ((FcuPublished *)refcon)->value; }
@@ -497,6 +499,8 @@ static void publish_guidance(void)
     A380_FCU_OUT(guidance.land.rollout_active); A380_FCU_OUT(guidance.land.retard_active);
     A380_FCU_OUT(guidance.land.go_around_active); A380_FCU_OUT(guidance.land.capability);
     A380_FCU_OUT(fcu.own_yaw);
+    A380_FCU_OUT(guidance.pitch_command_deg); A380_FCU_OUT(guidance.pitch_servo); A380_FCU_OUT(guidance.ths_rate_deg_s);
+    A380_FCU_OUT(guidance.vertical_mode);
 #undef A380_FCU_OUT
     memset(&pfd_guidance,0,sizeof(pfd_guidance));
 #define COPY(v) pfd_guidance.v=guidance.v

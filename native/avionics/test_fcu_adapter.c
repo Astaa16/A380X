@@ -21,7 +21,7 @@ typedef struct {
     XPLMGetDatai_f read_i; XPLMGetDataf_f read_f; void *read_refcon;
 } MockRef;
 typedef struct { char name[180]; XPLMCommandCallback_f callback; void *refcon; int active; } MockCommand;
-static MockRef mock_refs[200];
+static MockRef mock_refs[256];
 static MockCommand mock_commands[100];
 static int ref_count,command_count,registrations,registration_fail=-1,command_once_count;
 static float mock_clock;
@@ -257,7 +257,7 @@ static void command(const char *suffix) {
 }
 static void engage(void) {tick(70);command("ap1_toggle");tick(1);assert(guidance.ap1&&fcu.own_pitch&&fcu.own_roll);}
 static void test_registry_and_partial_init(void) {
-    int i,j;setup();assert(fcu_init());assert(ARRAY_LEN(fcu_commands)==32&&ARRAY_LEN(fcu_outputs)==32);
+    int i,j;setup();assert(fcu_init());assert(ARRAY_LEN(fcu_commands)==32&&ARRAY_LEN(fcu_outputs)==36);
     for(i=0;i<ARRAY_LEN(fcu_commands);++i){assert(fcu_commands[i].handle);for(j=0;j<i;++j)assert(strcmp(fcu_commands[i].name,fcu_commands[j].name));}
     for(i=0;i<ARRAY_LEN(fcu_outputs);++i)assert(r(fcu_outputs[i].handle)->registered&&!r(fcu_outputs[i].handle)->writable);
     command("speed_up");assert(guidance.selected_speed_knots==251);

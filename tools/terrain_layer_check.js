@@ -62,7 +62,8 @@ for (var f = 3; f < files.length; ++f) {
         v('L:A32NX_EGPWC_ND_L_TERRAIN_MIN_ELEVATION') === t.min && v('L:A32NX_EGPWC_ND_L_TERRAIN_MAX_ELEVATION_MODE') === t.maxMode &&
         v('L:A32NX_EGPWC_ND_L_TERRAIN_MIN_ELEVATION_MODE') === t.minMode, 'TERR box vars');
   check(v('L:A32NX_WXR_TAWS_SYS_SELECTED') === input.terrain.sys && v('L:A32NX_TERR_1_FAILED') === 0 &&
-        v('L:A32NX_GPWS_TERR_OFF') === 0 && v('L:A380X_EFIS_L_ACTIVE_OVERLAY') === 2 && v('L:A32NX_WXR_1_FAILED') === 1, 'TAWS vars');
+        v('L:A32NX_GPWS_TERR_OFF') === 0 && v('L:A380X_EFIS_L_ACTIVE_OVERLAY') === 2 &&
+        v('L:A32NX_WXR_1_FAILED') === (input.terrain.wxrFailed === 0 ? 0 : 1), 'TAWS vars');
   var layer = terrainApi.canvas;
   check(layer && container.firstChild === layer && layer.parentNode === container && layer.width === 768, 'canvas under the symbology');
   check(terrainApi.revision === before + 1, 'redrawn once');
@@ -117,6 +118,20 @@ check(tiles.length === 7, 'seven pattern tiles');
   var tile = tiles[e[0]], dots = tile.ctx.ops.filter(function (o) { return o[0] === 'fillRect'; });
   check(tile.width === e[1] && dots.length === 18 && dots.every(function (o) { return o[5] === e[2]; }), 'tile ' + e[0]);
 });
+// weather radar raster (WX selected): solid WX classes 11..14, no TERR box, WXR INOP cleared
+var wx = JSON.parse(readFile(files[3])).terrain, w0 = wx.nd[0], wn = w0.rows * w0.cols, wq = Math.floor(wn / 5);
+w0.wx = 1; w0.rev += 1000; wx.wxrFailed = 0; wx.overlay = [1, 0];
+w0.cells = 'a' + wq + 'l' + wq + 'm' + wq + 'n' + wq + 'o' + (wn - 4 * wq);
+terrainApi.canvas.ctx.ops = [];
+trial.apply(state(wx));
+var wxFills = terrainApi.canvas.ctx.ops.filter(function (o) { return o[0] === 'fill'; }).map(function (o) { return o[1]; });
+check(terrainApi.decode(w0.cells, w0.rows, w0.cols).length === 5, 'WX classes decode');
+check(['#00ff00', '#ffff32', '#ff0000', '#ff00ff'].every(function (c) { return wxFills.indexOf(c) >= 0; }), 'WX drawn solid: ' + wxFills);
+check(v('L:A32NX_EGPWC_ND_L_TERRAIN_ACTIVE') === 0 && v('L:A32NX_EGPWC_ND_L_TERRAIN_MAX_ELEVATION') === -1 &&
+      v('L:A32NX_WXR_1_FAILED') === 0 && v('L:A32NX_WXR_2_FAILED') === 0 && v('L:A380X_EFIS_L_ACTIVE_OVERLAY') === 1, 'WX: no TERR box, WXR available');
+wx.wxrFailed = 1; trial.apply(state(wx));
+check(v('L:A32NX_WXR_1_FAILED') === 1, 'WXR failed flag');
+summary.push('WX raster');
 // terrain off: cleared, TERR box hidden
 var off = JSON.parse(readFile(files[3])).terrain; off.nd[0] = {on: 0, rev: 99};
 trial.apply(state(off));

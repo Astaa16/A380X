@@ -36,7 +36,7 @@ __attribute__((unused)) static int xpap_servos_active(void) { return 0; }
 enum { FCTLR_YOKE_P, FCTLR_YOKE_R, FCTLR_YOKE_H, FCTLR_ART_P, FCTLR_ART_R, FCTLR_ART_H, FCTLR_OVR_ART, FCTLR_OVR_STEER, FCTLR_STEER,
        FCTLR_JOY_AVAIL, FCTLR_JOY_VALUE, FCTLR_IAS, FCTLR_TAS, FCTLR_GS, FCTLR_MACH, FCTLR_VS, FCTLR_THETA, FCTLR_PHI, FCTLR_ALPHA,
        FCTLR_Q, FCTLR_P, FCTLR_R, FCTLR_NZ, FCTLR_ON_GROUND, FCTLR_PAUSED, FCTLR_REPLAY, FCTLR_TRIM, FCTLR_TRIM_UP, FCTLR_TRIM_DN,
-       FCTLR_GEAR_X, FCTLR_GEAR_Z, FCTLR_GEAR_TYPE, FCTLR_VNE, FCTLR_MMO, FCTLR_COUNT };
+       FCTLR_GEAR_X, FCTLR_GEAR_Z, FCTLR_GEAR_TYPE, FCTLR_VNE, FCTLR_MMO, FCTLR_AUTO_TRIM_EQ, FCTLR_XP_DIRECT, FCTLR_COUNT };
 static const char *const fctl_raw_names[FCTLR_COUNT] = {
     "sim/joystick/yoke_pitch_ratio", "sim/joystick/yoke_roll_ratio", "sim/joystick/yoke_heading_ratio",
     "sim/joystick/artstab_pitch_ratio", "sim/joystick/artstab_roll_ratio", "sim/joystick/artstab_heading_ratio",
@@ -51,7 +51,8 @@ static const char *const fctl_raw_names[FCTLR_COUNT] = {
     "sim/time/paused", "sim/time/is_in_replay", "sim/cockpit2/controls/elevator_trim",
     "sim/aircraft/controls/acf_hstb_trim_up", "sim/aircraft/controls/acf_hstb_trim_dn",
     "sim/aircraft/parts/acf_gear_xnodef", "sim/aircraft/parts/acf_gear_znodef", "sim/aircraft/parts/acf_gear_type",
-    "sim/aircraft/view/acf_Vne", "sim/aircraft/view/acf_Mmo",
+    "sim/aircraft/view/acf_Vne", "sim/aircraft/view/acf_Mmo", "sim/aircraft/overflow/acf_auto_trimEQ",
+    "sim/operation/failures/rel_airbus_direct",
 };
 
 enum { FCTLC_TOGGLE, FCTLC_STEER_TOGGLE, FCTLC_TILLER_LEFT, FCTLC_TILLER_RIGHT, FCTLC_COUNT };
@@ -86,6 +87,8 @@ static struct {
     A380XFctlInputs in;
     A380XFctlOutputs out;
     int last_law, last_mode, last_prot;
+    int own_auto_trim, saved_auto_trim, saved_xp_direct;
+    int ap_ths_held; double ap_ths_pos;   /* the AP's own THS position, written whole every frame */
 } fctl;
 
 static float fctl_rawf(int k) { return fctl.raw[k] ? XPLMGetDataf(fctl.raw[k]) : 0.0f; }
@@ -129,6 +132,17 @@ static void fctl_release_artstab(void)
     if (fctl.raw[FCTLR_OVR_ART]) XPLMSetDatai(fctl.raw[FCTLR_OVR_ART], 0);
     fctl.own_artstab = 0;
 }
+/* X-Plane's own auto-trim (acf_auto_trimEQ, on in this ACF) trims out flight loads every frame, which undid
+ * the AP's THS orders (a logged climb: -0.5 deg/s ordered, +0.4 deg/s from X-Plane). It is off while the AP
+ * flies pitch on the THS and restored afterwards. So is X-Plane's built-in Airbus FBW (acf _airbus_FBW 2): its
+ * pitch hold put up to +0.45 elevator against the THS (log 2026-12-03); held in its direct law (failure 6) meanwhile. */
+static void fctl_release_auto_trim(void)
+{
+    if (!fctl.own_auto_trim) return;
+    if (fctl.raw[FCTLR_AUTO_TRIM_EQ]) XPLMSetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ], fctl.saved_auto_trim);
+    if (fctl.raw[FCTLR_XP_DIRECT]) XPLMSetDatai(fctl.raw[FCTLR_XP_DIRECT], fctl.saved_xp_direct);
+    fctl.own_auto_trim = 0;
+}
 static void fctl_release_steering(void)
 {
     if (!fctl.own_steer) return;
@@ -140,6 +154,7 @@ static void fctl_release_controls(void)
 {
     fctl_release_artstab();
     fctl_release_steering();
+    fctl_release_auto_trim();
     fctl.tiller_key[0] = fctl.tiller_key[1] = 0; fctl.tiller_key_value = 0;
     a380x_fctl_init(&fctl.core);
     memset(&fctl.out, 0, sizeof(fctl.out));
@@ -219,7 +234,7 @@ static void fctl_update(float dt)
     if (!fctl.ready || !plugin_enabled) return;
     if (!fctl.gears_known) fctl_find_gears();
     replay = fctl_rawi(FCTLR_REPLAY) != 0; paused = fctl_rawi(FCTLR_PAUSED) != 0;
-    if (replay) { fctl_release_artstab(); fctl_release_steering(); return; }
+    if (replay) { fctl_release_artstab(); fctl_release_steering(); fctl_release_auto_trim(); return; }
     if (!fctl.bp_started) fctl.bp_started = XPLMFindDataRef("bp/started");
     if (!fctl.bp_connected) fctl.bp_connected = XPLMFindDataRef("bp/connected");
     bp = (fctl.bp_started && XPLMGetDatai(fctl.bp_started)) || (fctl.bp_connected && XPLMGetDatai(fctl.bp_connected));
@@ -235,6 +250,11 @@ static void fctl_update(float dt)
     in->ap_pitch_roll = ((guidance.ap1 || guidance.ap2) && (fcu.own_pitch || fcu.own_roll)) || xpap_servos_active();
     in->ap_yaw = fcu.own_yaw;
     in->ap_pitch = guidance.pitch_servo; in->ap_roll = guidance.roll_servo;
+    /* A380XTrim (Mac only) trims under our AP; without it the law does (a380x_fctl.h ap_trim). */
+    {
+        XPLMPluginID trim = XPLMFindPluginBySignature("org.a380x.xp12.trim.v1");
+        in->ap_trim = fcu.own_pitch && (trim == XPLM_NO_PLUGIN_ID || !XPLMIsPluginEnabled(trim));
+    }
     in->stick_pitch = fctl_rawf(FCTLR_YOKE_P); in->stick_roll = fctl_rawf(FCTLR_YOKE_R); in->pedals = fctl_rawf(FCTLR_YOKE_H);
     if (fctl.raw[FCTLR_JOY_AVAIL] && fctl.raw[FCTLR_JOY_VALUE]) {   /* int[81] / float[81], indexed by joy use */
         XPLMGetDatavi(fctl.raw[FCTLR_JOY_AVAIL], avail, 0, 81);
@@ -267,13 +287,35 @@ static void fctl_update(float dt)
         XPLMSetDataf(fctl.raw[FCTLR_ART_R], (float)fctl.out.artstab_roll);
         XPLMSetDataf(fctl.raw[FCTLR_ART_H], (float)fctl.out.artstab_yaw);
     } else fctl_release_artstab();
-    /* Auto-trim within the ACF stabiliser range (+ nose up = trim up limit). */
-    if (fctl.out.auto_trim && fctl.raw[FCTLR_TRIM] && in->dt > 0) {
-        double up = fctl_rawf(FCTLR_TRIM_UP), dn = fctl_rawf(FCTLR_TRIM_DN), trim = fctl_rawf(FCTLR_TRIM);
-        double range = fctl.out.trim_rate_deg_s >= 0 ? up : dn;
-        if (!(range > 0.5)) range = 12.0;
-        trim = a380x_fctl_clamp(trim + fctl.out.trim_rate_deg_s * in->dt / range, -1.0, 1.0);
-        XPLMSetDataf(fctl.raw[FCTLR_TRIM], (float)trim);
+    /* Auto-trim within the ACF stabiliser range (+ nose up = trim up limit). Under our AP the THS is its
+     * pitch actuator (guidance.ths_rate_deg_s; the elevator stays neutral, a380x_guidance.c). */
+    {
+        int ap_ths = fcu.own_pitch && (guidance.ap1 || guidance.ap2) && guidance.guidance_valid;
+        double rate = ap_ths ? guidance.ths_rate_deg_s : fctl.out.trim_rate_deg_s;
+        if (ap_ths && fctl.raw[FCTLR_AUTO_TRIM_EQ]) {
+            if (!fctl.own_auto_trim) {
+                fctl.saved_auto_trim = XPLMGetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ]); fctl.own_auto_trim = 1;
+                fctl.saved_xp_direct = fctl.raw[FCTLR_XP_DIRECT] ? XPLMGetDatai(fctl.raw[FCTLR_XP_DIRECT]) : 0;
+            }
+            if (XPLMGetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ])) XPLMSetDatai(fctl.raw[FCTLR_AUTO_TRIM_EQ], 0);
+            if (fctl.raw[FCTLR_XP_DIRECT] && XPLMGetDatai(fctl.raw[FCTLR_XP_DIRECT]) != 6) XPLMSetDatai(fctl.raw[FCTLR_XP_DIRECT], 6);
+        } else fctl_release_auto_trim();
+        if (!ap_ths) fctl.ap_ths_held = 0;
+        if (ap_ths && fctl.raw[FCTLR_TRIM] && in->dt > 0 && isfinite(rate)) {
+            /* Flight logs (2026-12-03): incrementing the live trim let other trimmers (X-Plane's elevator
+             * unloading) add up to +0.8°/s against the AP. Integrate our own position and write it whole. */
+            double range = rate >= 0 ? fctl_rawf(FCTLR_TRIM_UP) : fctl_rawf(FCTLR_TRIM_DN);
+            if (!(range > 0.5)) range = 12.0;
+            if (!fctl.ap_ths_held) { fctl.ap_ths_pos = fctl_rawf(FCTLR_TRIM); fctl.ap_ths_held = 1; }
+            fctl.ap_ths_pos = a380x_fctl_clamp(fctl.ap_ths_pos + rate * in->dt / range, -1.0, 1.0);
+            XPLMSetDataf(fctl.raw[FCTLR_TRIM], (float)fctl.ap_ths_pos);
+        } else if (!ap_ths && fctl.out.auto_trim && rate != 0 && isfinite(rate) && fctl.raw[FCTLR_TRIM] && in->dt > 0) {
+            double up = fctl_rawf(FCTLR_TRIM_UP), dn = fctl_rawf(FCTLR_TRIM_DN), trim = fctl_rawf(FCTLR_TRIM);
+            double range = rate >= 0 ? up : dn;
+            if (!(range > 0.5)) range = 12.0;
+            trim = a380x_fctl_clamp(trim + rate * in->dt / range, -1.0, 1.0);
+            XPLMSetDataf(fctl.raw[FCTLR_TRIM], (float)trim);
+        }
     }
 
     /* ---- steering ---- */

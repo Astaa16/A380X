@@ -1045,6 +1045,50 @@ static void test_optimum_step(void)
     CHECK(!a380x_fmgc_optimum_step(fp, &in, legs, 43000.0, &leg, &saving));   /* never optimum on this route */
 }
 
+/* Leg altitude predictions (the VD path): the climb levels below an AT OR BELOW climb constraint until it,
+ * keeps climbing while level at it, never passes the cruise level and decays toward it. */
+static void test_climb_predictions(void)
+{
+    A380XFmgc g; A380XFmgcInputs in; Ac a = {0.0, 0.0, 90.0, 0.0, 0, 500, 0};
+    A380XFplnPredFeed feed; static A380XFplnWptPred legs[A380X_FPLN_MAX_ELEMENTS];
+    A380XFplnLeg *l;
+    int k;
+    char id[8];
+    plan_begin();
+    add(A380X_LEG_IF, "W00", 0.0, 0.0);
+    for (k = 1; k <= 30; ++k) {
+        snprintf(id, sizeof id, "W%02d", k);
+        l = add(A380X_LEG_TF, id, 0.0, k * 0.1);   /* 6 NM legs */
+        if (k == 3) { l->cstr_type = A380X_CSTR_CLB; l->alt_db.desc = '-'; l->alt_db.alt1_ft = 6000; }
+    }
+    plan_end(1);
+    a380x_fmgc_init(&g);
+    inputs(&in, &a, 0); in.phase = 0; in.on_ground = 1; in.cruise_alt_ft = 35000;
+    a380x_fmgc_update(&g, fp, &in, 0.1);
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(legs[1].altitude_ft > 2000 && legs[1].altitude_ft < 6000 && legs[3].altitude_ft == 6000 && legs[2].altitude_ft <= 6000);
+    CHECK(legs[4].altitude_ft > 6000 && legs[30].altitude_ft <= 35000 && legs[30].altitude_ft > 25000);
+    for (k = 2; k <= 30; ++k) CHECK(legs[k].altitude_ft >= legs[k - 1].altitude_ft);
+    CHECK(legs[30].altitude_ft - legs[29].altitude_ft < legs[5].altitude_ft - legs[4].altitude_ft);   /* rate decays */
+    /* airborne, level at the constraint (CLB phase, V/S 0): the climb resumes after it, no jump to the cruise level */
+    a.lon = 0.15; a.alt = 6000; a.gs = 250;
+    fp->plan[0].active_leg_index = 3;
+    inputs(&in, &a, 1); in.phase = 2; in.cruise_alt_ft = 35000;
+    a380x_fmgc_update(&g, fp, &in, 0.1);
+    a380x_fmgc_predictions(&g, fp, &in, &feed, legs);
+    CHECK(legs[3].altitude_ft == 6000 && legs[4].altitude_ft > 6000 && legs[4].altitude_ft < 9000);
+    /* VD aircraft trajectory (selected modes): 2000 ft/min at 300 kt from 10000 ft to 15000 ft = 2.5 min = 12.5 NM, then level */
+    {
+        double d[2], al[2];
+        CHECK(a380x_fmgc_vd_trajectory(10000, 2000, 300, 15000, d, al) == 2 && d[0] == 0 && al[0] == 10000 &&
+              fabs(d[1] - 12.5) < 1e-9 && al[1] == 15000);
+        CHECK(a380x_fmgc_vd_trajectory(10000, -1000, 300, 15000, d, al) == 2 && fabs(d[1] - 50) < 1e-9 && al[1] == 0);   /* FCU alt behind: down the slope to 0 ft */
+        CHECK(a380x_fmgc_vd_trajectory(10000, 50, 300, 15000, d, al) == 2 && al[1] == 10000);                          /* level */
+        CHECK(a380x_fmgc_vd_trajectory(10000, 500, 300, NAN, d, al) == 2 && d[1] == 160 && fabs(al[1] - 26000) < 1e-9);
+        CHECK(a380x_fmgc_vd_trajectory(NAN, 2000, 300, 15000, d, al) == 0);
+    }
+}
+
 int main(void)
 {
     A380XNavdataConfig cfg;
@@ -1073,6 +1117,7 @@ int main(void)
     test_winds();
     test_rta();
     test_etp();
+    test_climb_predictions();
     test_optimum_step();
     test_capture();
     test_profile();

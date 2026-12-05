@@ -7,7 +7,8 @@
 // every SVG/canvas symbol of the bundle stays above it, clipped by FBW's own arc-mode-wx-terr-clip /
 // rose-mode-wx-terr-clip paths, with FBW SimBridge's A380 dot patterns (anchored at the image origin).
 // It also feeds the bundle's own TERR box (EgpwcBusPublisher L:vars) and TAWS flags (AesuBusPublisher:
-// TERR INOP, NO TERR AND WX DATA AVAILABLE) and the EFIS CP overlay (WX / TERR).
+// TERR INOP, NO TERR AND WX DATA AVAILABLE) and the EFIS CP overlay (WX / TERR). With WX selected the same
+// raster is the weather radar picture (t.wx, classes 11..14 solid green / yellow / red / magenta, docs/ND_WXR.md).
 (() => {
   const base = window.__a380xTrial, nd = window.__a380Nd;
   if (!base || !nd) return;
@@ -17,8 +18,9 @@
   const CELL = 8;
   // a380x_terrain.h classes: 0 none, green low/high/solid, yellow low/high, red high, water, unknown,
   // caution (solid yellow), warning (solid red). Colours and patterns: FBW SimBridge.
-  const COLOUR = [null, '#00ff00', '#00ff00', '#00ff00', '#ffff32', '#ffff32', '#ff0000', '#00ffff', '#ff94ff', '#ffff32', '#ff0000'];
-  const PATTERN = [0, 1, 2, 4, 1, 2, 2, 3, 2, 4, 4];          // 1 low, 2 high, 3 water density, 4 solid
+  const COLOUR = [null, '#00ff00', '#00ff00', '#00ff00', '#ffff32', '#ffff32', '#ff0000', '#00ffff', '#ff94ff', '#ffff32', '#ff0000',
+    '#00ff00', '#ffff32', '#ff0000', '#ff00ff'];               // + WX green, yellow, red, TURB magenta
+  const PATTERN = [0, 1, 2, 4, 1, 2, 2, 3, 2, 4, 4, 4, 4, 4, 4];   // 1 low, 2 high, 3 water density, 4 solid
   const TILE = { 1: [13, 5], 2: [6, 2], 3: [9, 4] };          // period, dot offset (two 3x3 dots)
   const CLIP = {
     arc: 'M0,312 a492,492 0 0 1 768,0 L768,562 L648,562 L591,625 L0,625 L0,312',
@@ -50,7 +52,7 @@
   }
   // "a95b3c" -> runs [[class, length], ...]; null when malformed or not rows x cols cells.
   function decode(cells, rows, cols) {
-    const runs = [], re = /([a-k])(\d*)/gy;
+    const runs = [], re = /([a-o])(\d*)/gy;
     let total = 0, match;
     if (typeof cells !== 'string') return null;
     re.lastIndex = 0;
@@ -117,23 +119,25 @@
     const terrain = (state && state.ok && state.terrain) || {};
     const t = Array.isArray(terrain.nd) ? terrain.nd[side] : null;
     const on = !!(t && t.on);
-    // AesuBusPublisher / FcuBusPublisher inputs of the bundle (VD flags, WXR INOP when WX is selected:
-    // this port has no weather radar).
+    const wx = on && !!t.wx;
+    // AesuBusPublisher / FcuBusPublisher inputs of the bundle (VD flags; WXR INOP only when the radar is not
+    // available: WXR/TAWS SYS OFF or X-Plane's radar failure).
     set('L:A32NX_WXR_TAWS_SYS_SELECTED', Number(terrain.sys) || 0);
     set('L:A32NX_GPWS_TERR_OFF', terrain.terrOff ? 1 : 0);
     set('L:A32NX_TERR_1_FAILED', terrain.failed ? 1 : 0);
     set('L:A32NX_TERR_2_FAILED', terrain.failed ? 1 : 0);
-    set('L:A32NX_WXR_1_FAILED', 1);
-    set('L:A32NX_WXR_2_FAILED', 1);
+    set('L:A32NX_WXR_1_FAILED', terrain.wxrFailed === 0 ? 0 : 1);
+    set('L:A32NX_WXR_2_FAILED', terrain.wxrFailed === 0 ? 0 : 1);
     set(`L:A380X_EFIS_${letter}_ACTIVE_OVERLAY`, Array.isArray(terrain.overlay) ? Number(terrain.overlay[side]) || 0 : 0);
     // EgpwcBusPublisher -> TerrainMapThresholds (hidden while min or max is negative).
-    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_ACTIVE`, on ? 1 : 0);
-    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MIN_ELEVATION`, on ? t.min : -1);
-    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MIN_ELEVATION_MODE`, on ? t.minMode : 0);
-    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MAX_ELEVATION`, on ? t.max : -1);
-    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MAX_ELEVATION_MODE`, on ? t.maxMode : 0);
+    const terr = on && !wx;   // the TERR box only over terrain
+    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_ACTIVE`, terr ? 1 : 0);
+    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MIN_ELEVATION`, terr ? t.min : -1);
+    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MIN_ELEVATION_MODE`, terr ? t.minMode : 0);
+    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MAX_ELEVATION`, terr ? t.max : -1);
+    set(`L:A32NX_EGPWC_ND_${letter}_TERRAIN_MAX_ELEVATION_MODE`, terr ? t.maxMode : 0);
     set('L:A32NX_EGPWC_TERRONND_RENDERING_MODE', 3);   // FBW: scan-line sweep | vertical display (A380)
-    const key = on ? `${t.rev}|${t.mode}|${t.range}` : 'off';
+    const key = on ? `${t.wx ? 'wx' : 't'}|${t.rev}|${t.mode}|${t.range}` : 'off';
     if (key !== drawnKey && ensureCanvas() && draw(on ? t : null)) { drawnKey = key; revision++; }
   }
   const apply = base.apply;

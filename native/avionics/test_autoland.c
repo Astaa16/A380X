@@ -246,7 +246,7 @@ static void test_flare_retard_rollout_and_athr(void) {
     i.radio_height_ft = 0; i.on_ground = 1; i.vertical_speed_fpm = 0; i.pitch_deg = 1; run(&s, &i, .3);
     assert(!s.land.rollout_active);
     run(&s, &i, .1); assert(s.land.rollout_active && s.land.bc1 == A380X_BC1_ROLL_OUT && s.land.yaw_active);
-    assert(s.ap1 && s.ap2 && s.guidance_valid && s.pitch_servo >= -.3 && s.pitch_servo <= .15);
+    assert(s.ap1 && s.ap2 && s.guidance_valid && s.pitch_servo >= -.3 && s.pitch_servo <= .15 && s.ths_rate_deg_s == 0);   /* elevator, not THS, on ground */
     /* RETARD keeps A/THR at idle on the ground with the levers still at CL ... */
     run(&s, &i, 1); assert(s.athr_active && s.throttle_command == 0 && s.thrust_mode == A380X_A1A2_THR_IDLE);
     i.ias_knots = i.tas_knots = i.ground_speed_knots = 30; run(&s, &i, 1); assert(s.ap1 && s.guidance_valid);

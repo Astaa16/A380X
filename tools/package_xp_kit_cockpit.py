@@ -190,7 +190,8 @@ def package_nd(destination):
              (ROOT/'native/avionics/xp-kit/bridge.js').read_text(),(source/'native-bridge.js').read_text(),
              (source/'terrain-layer.js').read_text(),   # TERRAIN on ND (docs/ND_TERRAIN.md)
              (source/'fmgc-pwp-layer.js').read_text(),
-             (source/'fmgc-offset-layer.js').read_text(),runtime]   # FMS OFFSET   # FMGC pseudo waypoints (tools/patch_xp_kit_nd.py LAYERS)
+             (source/'fmgc-offset-layer.js').read_text(),
+             (source/'fmgc-vd-layer.js').read_text(),runtime]   # VD vertical path   # FMS OFFSET   # FMGC pseudo waypoints (tools/patch_xp_kit_nd.py LAYERS)
     scripts.extend((build/'runtime/msfs'/name).read_text() for name in ('coherent.js','simvar.js','environment.js','instrument.js'))
     html='<!doctype html><html><head><meta charset="utf-8"><title>A380X cockpit ND/OANS</title>'
     html+='<meta http-equiv="Content-Security-Policy" content="default-src \'self\' data: file:; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; connect-src \'none\'">'

@@ -117,6 +117,7 @@ static int hk_airport(void *ctx, const char *icao, A380XFmsAirportInfo *out)
 typedef struct {
     double lat, lon, h_ft, v_tas, gamma, psi;   /* psi: true heading, deg */
     double theta, q, phi, p;                    /* deg, deg/s */
+    double ths;                                 /* AP THS from trim, deg: 1 deg = 0.093 yoke (2.8x the elevator) */
     double mass, thrust_n[4];
     int on_ground, flaps, gear, speedbrake;
     double trk, gs_kt, vs_fpm, alpha, nz;
@@ -152,7 +153,7 @@ static double max_thrust_n(double h_ft, double mach)
     return 310000.0 * pow(rho / 1.225, 0.75) * (1.0 - 0.35 * mach);
 }
 
-static void aircraft_step(Aircraft *ac, double throttle[4], double pitch_servo, double roll_servo,
+static void aircraft_step(Aircraft *ac, double throttle[4], double pitch_servo, double ths_rate, double roll_servo,
                           int pilot_pitch, double pitch_target, double dt)
 {
     double rho, p, t, a, qbar, cl, cd, lift, drag, thr = 0, mach, w, e, n, tmax;
@@ -171,7 +172,8 @@ static void aircraft_step(Aircraft *ac, double throttle[4], double pitch_servo, 
         double rate = fmax(-3.0, fmin(3.0, (pitch_target - ac->theta) * 1.0));
         ac->q = rate; ac->theta += rate * dt;
     } else {
-        ac->q += (3.0 * pitch_servo - 0.7 * ac->q) * dt;
+        ac->ths += ths_rate * dt;
+        ac->q += (3.0 * (pitch_servo + 0.093 * ac->ths) - 0.7 * ac->q) * dt;
         ac->theta += ac->q * dt;
     }
     if (ac->on_ground) { ac->p = 0; ac->phi = 0; }
@@ -745,7 +747,7 @@ int main(int argc, char **argv)
             pitch_target = gs.guidance_valid ? ac.theta + gs.fd_pitch_error_deg : 12.5;
             pitch_target = fmax(-5.0, fmin(15.0, pitch_target));
         }
-        aircraft_step(&ac, throttle, gs.pitch_servo, gs.ap1 ? gs.roll_servo : 0.0, pilot_pitch, pitch_target, dt);
+        aircraft_step(&ac, throttle, gs.pitch_servo, gs.ap1 ? gs.ths_rate_deg_s : 0.0, gs.ap1 ? gs.roll_servo : 0.0, pilot_pitch, pitch_target, dt);
         if (!gs.ap1 && !ac.on_ground) { ac.phi += (gs.fd_roll_error_deg * 0.5 - 0) * dt; ac.phi = fmax(-25, fmin(25, ac.phi)); }
         if (ac.h_ft > max_alt) max_alt = ac.h_ft;
         /* ---- logging ---- */
