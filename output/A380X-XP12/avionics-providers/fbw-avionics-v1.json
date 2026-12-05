@@ -647,6 +647,10 @@
     "a380x/xp12/fcu/go_around_active",
     "a380x/xp12/fcu/land_capability",
     "a380x/xp12/fcu/yaw_servo_active",
+    "a380x/xp12/fcu/pitch_command_deg",
+    "a380x/xp12/fcu/pitch_servo",
+    "a380x/xp12/fcu/ths_rate_deg_s",
+    "a380x/xp12/fcu/vertical_mode",
     "a380x/xp12/fcu/ap1_pressed",
     "a380x/xp12/fcu/ap2_pressed",
     "a380x/xp12/fcu/fd_pressed",
@@ -2024,11 +2028,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "20babcfc7277696a8851adbe330e0da7c5405b2e5ba6ca7bc398e2f5c407f676"
+      "sha256": "9a81ae2641ce2bf2cd3c6f3cc1164faf226c530fadb23701c99ab38348643729"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "0671573b995aa234795e943e0868520fcc956878c50cc6989646e1454920719c"
+      "sha256": "e12aff27f80fec5cbd834d63c91269f1cba6e1c60ff5e595184b73c304d047d0"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -2200,7 +2204,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "dec10eb8e3e6207cbebfdd8730df0d4ef27a4ba4bb595cfb2a5c54c00e59175d"
+      "sha256": "7170ed00ccaa61462003579d80e459664249118e880de21b05b7f29acd6c90ce"
     }
   ],
   "runtime_tested": false,
