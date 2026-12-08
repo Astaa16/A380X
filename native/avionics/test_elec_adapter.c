@@ -278,7 +278,7 @@ static void test_cold_dark_power_up(void)
     /* 3./4. BAT 2 and APU BAT: DC APU from the APU battery */
     click("bat2_toggle"); click("bat_apu_toggle"); frames(0.2f);
     assert(!geti("bus/dc2_powered") && geti("bus/dc_apu_powered"));
-    frames(15.5f);
+    frames(40.5f);   /* 40 s display self-test */
     assert(geti("du/ewd_state") == A380X_ELN_DU_ON && geti("du/capt_mfd_state") == A380X_ELN_DU_ON);
     /* 5. ground power: EXT 1-4 AVAIL; 6. EXT 2 ON: AC 1/2, 108PH, CAPT PFD + F/O side boot */
     click("gpu_connect_toggle"); frames(0.1f);
@@ -292,7 +292,7 @@ static void test_cold_dark_power_up(void)
     /* 7. EXT 3: right side, TR 2, TR APU */
     click("ext3_press"); frames(0.5f);
     assert(geti("bus/ac4_powered") && !geti("contactor/980PC") && geti("contactor/7PU"));
-    frames(16.0f);
+    frames(41.0f);
     assert(geti("du/capt_pfd_state") == A380X_ELN_DU_ON && geti("du/fo_nd_state") == A380X_ELN_DU_ON && a380x_power_du_on(A380X_ELN_DU_SD, 0));
     /* 10.-11. APU: MASTER (stock switch, cockpit manipulator) -> flap -> START -> starter switch 2 */
     apu->value = 1; frames(0.5f);
@@ -352,6 +352,40 @@ static void test_hardware_failures_pause(void)
     /* BAT selector / voltmeter */
     XPLMSetDatai(pub("bat/selector"), 3); assert(getf("bat/display_volts") > 20.0f);
     XPLMSetDatai(pub("bat/selector"), 2); assert(getf("bat/display_volts") < 0.0f);
+    /* NOSE switch OFF / TAXI / T.O.: TAXI lights the taxi light, T.O. also the T.O. lights (generic light 0);
+     * a taxi light switched elsewhere moves the switch */
+    {
+        MockRef *taxi = raw("sim/cockpit2/switches/taxi_light_on"), *gen = raw("sim/cockpit2/switches/generic_lights_switch");
+        click("lights/nose_up"); frames(0.1f);
+        assert(geti("lights/nose_switch") == 1 && (int)taxi->value == 1 && gen->vf[A380X_ELN_TO_LIGHT] == 0.0f);
+        click("lights/nose_up"); frames(0.1f);
+        assert(geti("lights/nose_switch") == 2 && (int)taxi->value == 1 && gen->vf[A380X_ELN_TO_LIGHT] == 1.0f);
+        click("lights/nose_up"); frames(0.1f); assert(geti("lights/nose_switch") == 2);
+        click("lights/nose_down"); click("lights/nose_down"); frames(0.1f);
+        assert(geti("lights/nose_switch") == 0 && (int)taxi->value == 0 && gen->vf[A380X_ELN_TO_LIGHT] == 0.0f);
+        taxi->value = 1; frames(0.1f); assert(geti("lights/nose_switch") == 1);
+        taxi->value = 0; frames(0.1f); assert(geti("lights/nose_switch") == 0);
+    }
+    /* RWY TURN OFF, WING and LOGO (feedback switches, 0 = bottom): generic lights 1-3; LOGO AUTO only on the
+     * ground or with flaps out */
+    {
+        MockRef *gen = raw("sim/cockpit2/switches/generic_lights_switch"), *ground = raw("sim/flightmodel/failures/onground_any");
+        MockRef *rwy = new_ref("a380x/xp12/cockpit/rwy_turn_off"), *wing = new_ref("a380x/xp12/cockpit/wing_lt"),
+                *logo = new_ref("a380x/xp12/cockpit/logo_lt"), *flaps = raw("sim/cockpit2/controls/flap_ratio");
+        double was_ground = ground->value, was_flaps = flaps->value;
+        int was_ext = elec_io.ext_connected;   /* airborne for a moment unplugs ground power */
+        frames(0.1f);
+        assert(gen->vf[A380X_ELN_RWY_LIGHT] == 0.0f && gen->vf[A380X_ELN_WING_LIGHT] == 0.0f && gen->vf[A380X_ELN_LOGO_LIGHT] == 0.0f);
+        rwy->value = 1; wing->value = 1; logo->value = 2; frames(0.1f);
+        assert(gen->vf[A380X_ELN_RWY_LIGHT] == 1.0f && gen->vf[A380X_ELN_WING_LIGHT] == 1.0f && gen->vf[A380X_ELN_LOGO_LIGHT] == 1.0f);
+        logo->value = 1; ground->value = 1; frames(0.1f); assert(gen->vf[A380X_ELN_LOGO_LIGHT] == 1.0f);
+        ground->value = 0; flaps->value = 0; frames(0.1f); assert(gen->vf[A380X_ELN_LOGO_LIGHT] == 0.0f);
+        flaps->value = 0.3; frames(0.1f); assert(gen->vf[A380X_ELN_LOGO_LIGHT] == 1.0f);
+        assert(eln_preset_get(NULL, A380X_PI_RWY_TURNOFF, 0) == 1);
+        eln_preset_set(NULL, A380X_PI_RWY_TURNOFF, 0, 0); assert((int)rwy->value == 0);
+        rwy->value = wing->value = logo->value = 0; ground->value = was_ground; flaps->value = was_flaps;
+        elec_io.ext_connected = was_ext; frames(0.1f);
+    }
     (void)battery;
 }
 

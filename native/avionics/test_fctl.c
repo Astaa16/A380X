@@ -236,6 +236,17 @@ static void test_modes_and_bypass(void)
     i.q_dps = 0; i.ap_pitch_roll = 1; i.ap_pitch = 0.12; i.ap_roll = -0.05; i.stick_pitch = 0.12;
     a380x_fctl_step(&s, &i, &o);
     CHECK(o.artstab_pitch == 0 && o.artstab_roll == 0 && !o.auto_trim && fabs(s.pitch_int - 0.12) < 1e-9, "AP bypass");
+    /* No trim plugin under the AP (Windows): the law trims the AP's steady nose-up order nose up */
+    i.ap_trim = 1;
+    for (k = 0; k < 100; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(o.auto_trim && o.trim_rate_deg_s > 0.2 && o.trim_rate_deg_s <= 0.3 && o.artstab_pitch == 0,
+          "AP trim without A380XTrim: %.3f deg/s", o.trim_rate_deg_s);
+    i.ap_pitch = -0.12; for (k = 0; k < 100; ++k) a380x_fctl_step(&s, &i, &o);
+    CHECK(o.auto_trim && o.trim_rate_deg_s < -0.2, "AP trim nose down: %.3f", o.trim_rate_deg_s);
+    i.roll_deg = 40; a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.auto_trim, "AP trim frozen beyond 30 deg bank");
+    i.roll_deg = 0; i.ap_trim = 0; i.ap_pitch = 0.12; a380x_fctl_step(&s, &i, &o);
+    CHECK(!o.auto_trim, "A380XTrim present: the law does not trim under the AP");
     i.ap_pitch_roll = 0; i.stick_pitch = 0;
     a380x_fctl_step(&s, &i, &o);
     CHECK(fabs(o.pitch - 0.12) < 0.02 && fabs(o.roll + 0.05) < 0.02, "AP disconnect handover: %.3f %.3f", o.pitch, o.roll);

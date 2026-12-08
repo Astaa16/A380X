@@ -24,6 +24,8 @@
 #include "XPLMDisplay.h"
 #include "XPLMGraphics.h"
 #include "XPLMScenery.h"
+#include "XPLMWeather.h"
+#include "XPLMProcessing.h"
 #include "a380x_du_scale.h"
 #include "a380x_efis.h"
 #include "a380x_efis_nd.h"
@@ -232,6 +234,41 @@ static void glVertex2f(float x, float y)
 }
 static void glEnd(void) { assert(quad_n == 0); }
 
+/* ---- mock weather (XPLMGetWeatherAtLocation) and flight loops ------------------------------------ */
+/* A cumulonimbus at 060 / 25 NM (rain core 4 NM, turbulence within 5 NM, cloud 3000..38000 ft) and light
+ * stratiform rain at 020 / 18 NM (stratus 2000..9000 ft); clear elsewhere. */
+static int weather_calls;
+int XPLMGetWeatherAtLocation(double lat, double lon, double alt_m, XPLMWeatherInfo_t *w)
+{
+    double dn = (lat - REF_LAT) * 60.0, de = (lon - REF_LON) * 60.0 * cos(REF_LAT * M_PI / 180), cb, st;
+    (void)alt_m;
+    ++weather_calls;
+    assert(w && w->structSize == (int)sizeof(XPLMWeatherInfo_t));
+    cb = hypot(de - 25 * sin(60 * M_PI / 180), dn - 25 * cos(60 * M_PI / 180));
+    st = hypot(de - 18 * sin(20 * M_PI / 180), dn - 18 * cos(20 * M_PI / 180));
+    if (cb < 12) {
+        w->precip_rate = (float)(0.95 * exp(-cb * cb / (2 * 4.0 * 4.0)));
+        w->precip_rate_alt = w->precip_rate * 0.8f;
+        w->turbulence_alt = cb < 5 ? 0.7f : 0.1f;
+        w->cloud_layers[0].cloud_type = 3; w->cloud_layers[0].coverage = 0.9f;
+        w->cloud_layers[0].alt_base = 3000 / 3.280839895f; w->cloud_layers[0].alt_top = 38000 / 3.280839895f;
+    } else if (st < 6) {
+        w->precip_rate = 0.2f;
+        w->cloud_layers[0].cloud_type = 1; w->cloud_layers[0].coverage = 0.8f;
+        w->cloud_layers[0].alt_base = 2000 / 3.280839895f; w->cloud_layers[0].alt_top = 9000 / 3.280839895f;
+    }
+    return 0;
+}
+static int mock_loops;
+XPLMFlightLoopID XPLMCreateFlightLoop(XPLMCreateFlightLoop_t *p)
+{
+    assert(p && p->phase == xplm_FlightLoop_Phase_BeforeFlightModel && p->callbackFunc);
+    ++mock_loops;
+    return (XPLMFlightLoopID)0x5;
+}
+void XPLMScheduleFlightLoop(XPLMFlightLoopID id, float interval, int relative) { (void)id; (void)interval; (void)relative; }
+void XPLMDestroyFlightLoop(XPLMFlightLoopID id) { (void)id; --mock_loops; }
+
 /* ---- production sources -------------------------------------------------------------------------- */
 #include "a380x_terrain_adapter.inc"
 #include "a380x_ewd_font.inc"
@@ -302,6 +339,7 @@ static double run(double seconds)
     for (k = 0; k < frames; ++k) {
         double t0 = wall(), c0 = thread_cpu(), spent, wall_spent;
         sim_time += 0.02;
+        wxr_sample();   /* X-Plane runs it before the flight model */
         terrain_update();
         spent = thread_cpu() - c0; wall_spent = wall() - t0;
         if (spent > worst) worst = spent;
@@ -342,6 +380,66 @@ static int count_class(const TerrDisplay *d, int cls)
     int row, col, n = 0;
     for (row = 0; row < d->geo.rows; ++row) for (col = 0; col < d->geo.cols; ++col) n += d->cls[row][col] == cls;
     return n;
+}
+
+/* WX on ND: the radar picture of the synthetic weather (CB at 060 / 25 NM, stratiform rain at 020 / 18 NM)
+ * on ARC 40 NM, heading 060, FL150: red core where the CB is, magenta turbulence inside 40 NM, green rain
+ * around, nothing in the clear; sampled before the flight model within the budget; TERR takes over. */
+static void test_wxr(void)
+{
+    const Scenario *arc = &scenarios[0];
+    TerrDisplay *d = &nd_data.terrain[0];
+    TerrGeometry g;
+    int row, col, red = 0, turb = 0, green = 0, near_core = 0, calls;
+    float cx, cy, best = 1e9f;
+    double rel = (60.0 - arc->heading) * M_PI / 180;
+    terrain_shutdown();
+    memset(&nd_data, 0, sizeof(nd_data)); memset(efis, 0, sizeof(efis)); memset(mock_cursor_inside, 0, sizeof(mock_cursor_inside));
+    terrain_init();
+    aircraft(arc, 0);
+    efis[0].terr = 0; efis[0].wx_requested = 1; nd_data.altitude_ft = 15000;
+    weather_calls = 0;
+    run(20.0);
+    calls = weather_calls;
+    assert(d->on && d->wx && terrain.wx_active[0] && !terrain.active[0]);
+    assert(calls > 0 && calls <= 20 * 50 * WXR_MAX_NODES);
+    assert(terrain.wx_coverage[0] > 0.95f);
+    assert(terr_geometry(arc->mode, arc->range_nm, &g));
+    cx = g.ac_x + (float)(25.0 * sin(rel)) * g.px_per_nm; cy = g.ac_y - (float)(25.0 * cos(rel)) * g.px_per_nm;
+    for (row = 0; row < d->geo.rows; ++row) for (col = 0; col < d->geo.cols; ++col) {
+        int c = d->cls[row][col];
+        float x, y;
+        terr_cell_center(&d->geo, row, col, &x, &y);
+        red += c == TERR_WX_RED; turb += c == TERR_WX_TURB; green += c == TERR_WX_GREEN;
+        if (c == TERR_WX_RED || c == TERR_WX_TURB) {
+            float dist = hypotf(x - cx, y - cy) / g.px_per_nm;
+            if (dist < best) best = dist;
+            near_core += dist < 6.0f;
+        }
+        assert(c == TERR_NONE || (c >= TERR_WX_GREEN && c <= TERR_WX_TURB));   /* no terrain classes */
+    }
+    printf("WXR: %d weather samples, %.1f us each; red %d, TURB %d, green %d cells; nearest heavy cell %.1f NM from the CB\n",
+           calls, terrain.wx_sample_us, red, turb, green, best);
+    assert(red + turb > 20 && turb > 0 && green > 20 && best < 2.0f && near_core > 10);
+    /* clear air straight ahead-left (300 relative), no echo */
+    {
+        float x = g.ac_x + (float)(20.0 * sin(-1.0)) * g.px_per_nm, y = g.ac_y - (float)(20.0 * cos(-1.0)) * g.px_per_nm;
+        int r = (int)((y - d->geo.y0) / TERR_CELL_PX), c = (int)((x - d->geo.x0) / TERR_CELL_PX);
+        assert(d->cls[r][c] == TERR_NONE);
+    }
+    /* no terrain pointer readout over the weather */
+    point_cursor(0, cx, cy); run(0.5);
+    assert(!nd_data.terrain_pointer[0].shown);
+    /* WXR/TAWS SYS OFF: radar unavailable, nothing shown, WXR INOP */
+    survh_state[SURV_WXR_TAWS_SYS] = 0; run(0.5);
+    assert(!d->on && !terrain.wx_available);
+    survh_state[SURV_WXR_TAWS_SYS] = 1; run(3.0);
+    assert(d->on && d->wx);
+    /* TERR replaces WX: the raster becomes terrain */
+    efis[0].wx_requested = 0; efis[0].terr = 1; run(3.0);
+    assert(d->on && !d->wx && terrain.active[0] && count_class(d, TERR_WX_RED) == 0);
+    terrain_shutdown();
+    assert(mock_loops == 0);
 }
 
 static int levels_of_range(float range_nm)
@@ -488,7 +586,7 @@ static void checks(void)
     assert(j);
     /* Registration; nothing happens while TERR is off. */
     terrain_init();
-    assert(registered_refs == 23 && terrain.probe);
+    assert(registered_refs == 27 && terrain.probe && mock_loops == 1);
     sim_time = 100;
     aircraft(arc, 0); efis[0].terr = 0;
     /* TERR off: nothing displayed; only the TAWS 10 NM level is kept and probed (look-ahead alerting). */
@@ -536,7 +634,7 @@ static void checks(void)
     }
     /* Web state: the run-length string decodes to the displayed raster. */
     xpkit_terrain_json(j);
-    assert(!j->failed && strstr(j->data, "\"sys\":1,\"terrOff\":0,\"failed\":0,\"overlay\":[2,0]") && strstr(j->data, "\"on\":1"));
+    assert(!j->failed && strstr(j->data, "\"sys\":1,\"terrOff\":0,\"failed\":0,\"wxrFailed\":0,\"overlay\":[2,0]") && strstr(j->data, "\"on\":1"));
     {
         const char *cells = strstr(j->data, "\"cells\":\"") + 9;
         char *copy = strndup(cells, (size_t)(strchr(cells, '"') - cells));
@@ -561,9 +659,10 @@ static void checks(void)
             default: efis[0].terr = 0; efis[0].wx_requested = 1; break;
             }
             run(0.1);
-            assert(!d->on && !terrain.active[0]);
+            assert(!terrain.active[0] && (k == 6 ? d->wx : !d->on));
             j->size = 0; j->failed = 0; xpkit_terrain_json(j);
-            assert(strstr(j->data, "{\"on\":0"));
+            if (k != 6) assert(strstr(j->data, "{\"on\":0"));
+            else assert(strstr(j->data, "{\"on\":1,\"wx\":1") && strstr(j->data, "\"wxrFailed\":0"));   /* WX: the radar */
             if (k == 0) assert(strstr(j->data, "\"sys\":0"));
             if (k == 1) assert(strstr(j->data, "\"terrOff\":1"));
             if (k == 6) assert(strstr(j->data, "\"overlay\":[1,0]"));
@@ -665,8 +764,9 @@ int main(int argc, char **argv)
         return 0;
     }
     checks();
+    test_wxr();
     puts("TERRAIN adapter: activation/availability, probe budget and coverage, misses (no data), cache sharing, "
          "runway cut-off, pointer probe/readout, web JSON, native image/box/readout drawing, TAWS look-ahead "
-         "(caution/warning, pop-up, threat areas, PFD words, inhibits) passed");
+         "(caution/warning, pop-up, threat areas, PFD words, inhibits), WX on ND (weather radar picture) passed");
     return 0;
 }

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from nd_cockpit_devices import augment, ND_DEVICES, ND_COMMANDS, ND_DATAREFS
-from pfd_cockpit_devices import augment as pfd_augment, PFD_DEVICES, PFD_COMMANDS, PFD_DATAREFS
+from pfd_cockpit_devices import augment as pfd_augment, refit_screen as pfd_refit, PFD_DEVICES, PFD_COMMANDS, PFD_DATAREFS
 from mfd_cockpit_devices import refresh_touch_geometry
 from avionics_provider import MANIFEST, FILES, AVIONICS_DATAREFS, AVIONICS_COMMANDS
 
@@ -152,6 +152,8 @@ def main():
         for relative,touch in zip(object_paths,(True,False)):
             original=aircraft/relative
             encoded=pfd_augment(augment(original.read_text(),touch),touch)
+            if not touch:
+                encoded=pfd_refit(encoded)
             if touch:
                 encoded=refresh_touch_geometry(encoded)
             if sd:

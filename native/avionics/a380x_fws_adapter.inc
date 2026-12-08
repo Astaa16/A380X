@@ -263,6 +263,7 @@ static void fwsa_read_inputs(FwsInputs *in)
             in->ir_pb_on[k] = (unsigned char)!u->ir_off;
             in->ir_fault[k] = (unsigned char)(u->ir_fault_lit != 0);
             in->ir_in_align[k] = (unsigned char)(u->aligning != 0);
+            in->ir_excess_motion[k] = (unsigned char)(u->excess_motion != 0);
             in->ir_mode[k] = (unsigned char)(u->mode < 0 ? 0 : u->mode > 2 ? 2 : u->mode);
             if (u->aligning && u->alignment_remaining > remaining) remaining = u->alignment_remaining;
             in->ir_gs_valid[k] = (unsigned char)(have_gs && u->nav_valid);
@@ -371,6 +372,11 @@ static void fwsa_read_inputs(FwsInputs *in)
             in->fms_to_flaps = (signed char)(o->to_flaps >= 1 && o->to_flaps <= 3 ? o->to_flaps : -1);
             in->fms_to_pitch_trim_valid = (unsigned char)!isnan(o->to_ths_for_pct);
             in->fms_to_pitch_trim_cg = isnan(o->to_ths_for_pct) ? 0.0f : (float)o->to_ths_for_pct;
+            {
+                double cg;
+                in->gw_cg_valid = (unsigned char)perf_gw_cg(&cg);
+                in->gw_cg_pct = in->gw_cg_valid ? (float)cg : 0.0f;
+            }
             in->fms_landing_conf3 = (unsigned char)(o->landing_conf3 != 0);
             in->fms_zfw_zfwcg_set = (unsigned char)(!isnan(o->zfw_kg) && !isnan(o->zfw_cg_pct));
             in->fms_dest_efob_below_min = (unsigned char)(o->dest_efob_below_min != 0);

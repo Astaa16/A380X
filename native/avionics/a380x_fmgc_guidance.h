@@ -132,6 +132,16 @@ typedef struct {
     int    clb_armed, des_armed, alt_constraint_mode, speed_managed, des_submode;
     double clb_limit_kt, clb_limit_alt_ft;   /* climb speed limit; 0 = none */
     int    engine_out;              /* hold speed + 25 kt */
+    /* predictions (a380x_fmgc_predictions): weight and fuel (preflight: ZFW + BLOCK - TAXI), the
+     * ECON climb CAS / cruise Mach, the INIT trip wind (+ tail, NAN none) and the measured wind */
+    double pred_gw_kg, pred_fob_kg;           /* <= 0 unknown */
+    double econ_climb_kt, econ_mach;          /* 0 = defaults (300 kt / M.85) */
+    double trip_wind_kt;
+    int    wind_valid;
+    double wind_dir_true_deg, wind_kt;
+    /* RTA (FCOM DSC-22-FMS-10-40-60): the managed Mach (and climb CAS scaled alike) that meets it */
+    int    rta_active;
+    double rta_mach;
 } A380XFmgcInputs;
 
 typedef struct {
@@ -192,6 +202,10 @@ typedef struct {
     double hold_speed_kt;           /* holding speed of the active / next hold, NAN */
     int    hold_leg_index;          /* that hold leg, -1 */
     int    hold_decel_reached;      /* the hold speed is the managed target */
+    /* OFFSET: lateral shift of the guided path (+ right, nm) and "flying the offset" (title, ND OFST) */
+    double offset_bias_nm;
+    int    offset_flying;
+    int    cms_active;              /* CRUISE in the constant Mach segment: managed Mach = CMS Mach */
 } A380XFmgcOutputs;
 
 typedef struct {
@@ -223,6 +237,7 @@ typedef struct {
     int      decel_latched;
     double   idle_factor;            /* learned idle gradient / nominal (0.7..1.3) */
     double   timer;
+    double   offset_bias_nm;         /* current lateral path shift (ramps at the intercept angle) */
     A380XFmgcOutputs out;
 } A380XFmgc;
 
@@ -252,6 +267,11 @@ double a380x_fmgc_idle_gradient_ft_nm(double alt_ft, double speed_limit_alt_ft);
 /* Climb distance to a level at the present V/S (rate falling linearly to zero at a 43000 ft ceiling),
  * NM at gs_kt: the T/C / climb level-off / climb speed-limit pseudo waypoints. */
 double a380x_fmgc_climb_distance_nm(double alt_ft, double target_ft, double vs_fpm, double gs_kt);
+/* VD aircraft trajectory in a selected vertical mode (FCOM DSC-31-20-40-20, solid green): from the aircraft
+ * at the current vertical speed to a level-off at the FCU altitude when it lies ahead in that direction,
+ * else along the current slope for 160 NM (stopping at 0 / 70000 ft); level below 100 ft/min. Points (NM ahead, ft) in d/a, the VD
+ * extends the last one level. Returns the point count (2), 0 without valid data. */
+int a380x_fmgc_vd_trajectory(double alt_ft, double vs_fpm, double gs_kt, double fcu_alt_ft, double d[2], double a[2]);
 /* Hold entry for an arrival track (true) at a hold with inbound course `inbound_true` and turns
  * right (> 0) or left. Sectors relative to the inbound course, right turns: direct -110..+70 deg,
  * teardrop +70..+140, parallel otherwise; within 5 deg of a direct-sector boundary direct is kept,
@@ -264,6 +284,23 @@ double a380x_fmgc_holding_speed(const A380XFmgcInputs *in, double cstr_speed_kt,
  * PseudoWaypointLayer, as the xp-kit ND state `nav.pseudo` carries it: [{"ident","pwp" (typePwp),
  * "type" (colour flag), "lat","lon" (on the path), "dist" (NM ahead), "alt"}]. Returns the length,
  * or 0 (and "[]" when cap allows) if it does not fit. */
+/* Direct flight to an airport (FCOM CLOSEST AIRPORTS / ALTERNATE): cruise at the current (or CRZ) level at
+ * the managed Mach with the effective wind (+ tail), then a continuous ~3 deg descent to the elevation.
+ * Fuel from the prediction weight; NAN without one. */
+void a380x_fmgc_direct_prediction(const A380XFmgcInputs *in, double alt_ft, double dist_nm, double tail_kt, double elev_ft,
+                                  double *secs, double *fuel_kg);
+/* OPTIMUM STEP POINT (FCOM DSC-22-FMS-10-40-60): the first cruise waypoint where the predicted weight makes the
+ * step altitude the optimum level (0.96 x REC MAX); fuel saving (kg, > 0 saves) of stepping there instead of
+ * staying at the CRZ FL, from the leg predictions. 0 when none. */
+int a380x_fmgc_optimum_step(const A380XFlightPlans *fp, const A380XFmgcInputs *in, const A380XFplnWptPred *legs,
+                            double step_alt_ft, int *leg, double *fuel_saving_kg);
+/* EQUI-TIME POINT (FCOM DSC-22-FMS-10-40-80): the point along the ACTIVE plan, ahead of the aircraft, where
+ * the direct flight times to REF1 and REF2 (TAS +/- the entered CRZ FL wind along each bearing) are equal.
+ * Returns 1 with its position, distance along the plan and the leg it lies on (before_term_nm before
+ * that leg's termination). */
+int a380x_fmgc_etp(const A380XFlightPlans *fp, const A380XFmgcInputs *in, double r1lat, double r1lon, double w1dir, double w1spd,
+                   double r2lat, double r2lon, double w2dir, double w2spd, double *lat, double *lon, double *along_nm,
+                   int *leg, double *before_term_nm);
 size_t a380x_fmgc_nd_pwp_json(const A380XFmgcNdPwp *list, int count, char *out, size_t cap);
 
 /* Basic F-PLN predictions for the MFD (A380XFplnPredFeed): pseudo waypoints T/C, T/D, DECEL and

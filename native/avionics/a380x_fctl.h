@@ -48,6 +48,7 @@ typedef struct {
     int on_ground;                 /* any gear on the ground */
     int ap_pitch_roll, ap_yaw;     /* an AP flies pitch/roll (own actuator path); AP rudder (ALIGN / ROLL OUT) */
     double ap_pitch, ap_roll;      /* the AP's yoke orders, for a bumpless handover at disconnect */
+    int ap_trim;                   /* our AP flies and no A380XTrim plugin trims under it (Windows): the law does */
     double stick_pitch, stick_roll, pedals;   /* pilot, X-Plane yoke ratios: + nose up / right / right */
     int tiller_hardware;           /* a hardware tiller axis is assigned */
     double tiller;                 /* hand wheel −1..1 (+ right): hardware + keyboard */
@@ -83,6 +84,7 @@ typedef struct {
     double nz_f, alpha_f, alpha_prev, alpha_dot, ias_prev, ias_rate;
     int prot_alpha, prot_hs;
     double nose_deg, body_deg;
+    double ap_trim_f;             /* filtered AP pitch order (ap_trim) */
 } A380XFctlState;
 
 static inline double a380x_fctl_clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -241,6 +243,18 @@ static inline void a380x_fctl_step(A380XFctlState *s, const A380XFctlInputs *i, 
         o->artstab_yaw = i->ap_yaw ? 0.0 : o->yaw - pilot_yaw;
         o->active = s->law == A380X_FCTL_LAW_NORMAL;
         o->q_cmd = q; o->p_cmd = p; o->nz_cmd = s->nz_f;
+        /* THS unloads the AP's steady elevator order (A380XTrim's AP auto-trim envelope; same sign and rate
+         * limits as the law's own auto-trim). Without it the AP held a climb's whole trim change on the elevator. */
+        if (i->ap_pitch_roll && i->ap_trim && s->law == A380X_FCTL_LAW_NORMAL && s->mode == A380X_FCTL_FLIGHT &&
+            s->blend >= 0.999 && fabs(phi) <= 30.0 && s->nz_f > 0.5 && s->nz_f < 1.25 && ias > 100.0 &&
+            (!i->ra_valid || i->ra_ft > 50.0)) {
+            s->ap_trim_f = a380x_fctl_lag(s->ap_trim_f, hand_pitch, 1.0, dt);
+            if (fabs(s->ap_trim_f) > 0.02) {
+                double limit = flaps ? 0.5 : 0.3;
+                o->auto_trim = 1;
+                o->trim_rate_deg_s = a380x_fctl_clamp(2.0 * s->ap_trim_f, -limit, limit);
+            }
+        } else s->ap_trim_f = 0;
         return;
     }
 

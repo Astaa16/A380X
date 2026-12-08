@@ -98,7 +98,7 @@ static void landing_exit_on_ground(A380XGuidanceState *s, const A380XGuidanceInp
     landing_clear(&s->land);
     s->loc_armed = s->gs_armed = s->approach_selected = 0;
     s->selected_heading_deg = norm(current_heading(s, i));
-    s->lateral_mode = s->trk_fpa_mode ? A380X_C1_TRACK : A380X_C1_HDG;
+    s->lateral_mode = A380X_C1_NONE;
     s->vertical_mode = A380X_B1_NONE; s->vertical_guidance_selected = 0;   /* ground standby */
     if (s->ap1 && s->ap2) s->ap2 = 0;
 }
@@ -118,8 +118,12 @@ static void landing_go_around(A380XGuidanceState *s, const A380XGuidanceInputs *
         l->go_around_active = 1;
         /* SRS GA target: the higher of VAPP (current speed target) and the engagement speed,
          * limited to VLS + 25 kt (Airbus all-engine SRS GA; the FBW speed logic is not ported). */
+        /* FCOM DSC-22-FG-60-20: clamped to [VAPP memorised at 700 ft RA, min(VLS+25, VMAX-5)]. */
+        if (s->vapp_700_knots > 0) vapp = s->vapp_700_knots;
         l->ga_speed_knots = fmax(vapp, ias);
         if (isfinite(i->vls_knots) && i->vls_knots > 0) l->ga_speed_knots = fmin(l->ga_speed_knots, i->vls_knots + 25);
+        if (isfinite(i->vmax_knots) && i->vmax_knots > 0) l->ga_speed_knots = fmin(l->ga_speed_knots, i->vmax_knots - 5);
+        l->ga_speed_knots = fmax(l->ga_speed_knots, vapp);
         l->ga_track_deg = norm(i->track_deg);
         s->vertical_guidance_selected = 1;
         s->vertical_mode = A380X_B1_SRS; s->lateral_mode = A380X_C1_GA_TRK;
@@ -216,6 +220,10 @@ static void landing_modes(A380XGuidanceState *s, const A380XGuidanceInputs *i, d
         l->capability_down_s = l->capability_downgrade_s = 0;
         return;
     }
+    /* VAPP memorised descending through 700 ft RA in an approach mode (cleared on the ground / above 1000 ft). */
+    if (i->on_ground || !ra_ok || ra > 1000) s->vapp_700_knots = 0;
+    else if (ra <= 700 && s->vapp_700_knots <= 0 && (s->approach_selected || l->land_active || loc_mode(s)))
+        s->vapp_700_knots = s->speed_target_knots;
     landing_go_around(s, i, valid);
     /* APEngagedLogic groundGa: on the ground a go-around or any lever at TLA >= 36.7 deg disengages
      * the AP (FD guidance continues). */
@@ -260,6 +268,13 @@ static void landing_modes(A380XGuidanceState *s, const A380XGuidanceInputs *i, d
         l->flare_active ? A380X_BC1_FLARE : A380X_BC1_LAND;
 }
 
+/* The AP pitches with the elevator (yoke servo) only on the ground, in FLARE / ROLL OUT and in SRS go-around:
+ * attitude changes within seconds; elsewhere it flies on the THS (a380x_guidance.c). */
+static int landing_elevator_pitch(const A380XGuidanceState *s, const A380XGuidanceInputs *i) {
+    const A380XLandingState *l = &s->land;
+    return i->on_ground || (l->land_active && (l->flare_active || l->rollout_active)) ||
+           (l->go_around_active && s->vertical_mode == A380X_B1_SRS);
+}
 /* After the pitch/roll servo: yaw (rudder pedal) channel in ALIGN and ROLL OUT, bounded ground pitch. */
 static void landing_actuators(A380XGuidanceState *s, const A380XGuidanceInputs *i, double dt) {
     A380XLandingState *l = &s->land;

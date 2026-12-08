@@ -17,14 +17,14 @@ function attrs(html) {
 function text(html) { return html.replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/g, ' '); }
 var allKeys = {}, rendered = 0;
 var expected = {
-  'home': ['Dashboard', 'of 20 doors open', 'of 16 slides armed', 'Next checklist', 'Quick presets', 'OFP IMPORT PLANNED'],
-  'ofp': ['SimBrief OFP', 'PLANNED · NOT ACTIVE YET', 'No OFP loaded'],
+  'home': ['Dashboard', 'of 20 doors open', 'of 16 slides armed', 'Next checklist', 'Quick presets', 'NO OFP · SEE OFP PAGE', 'ADIRS', 'Quick align'],
+  'ofp': ['SimBrief OFP', 'SimBrief pilot ID', 'Fetch latest OFP', 'No OFP loaded'],
   'ground/doors': ['Doors &amp; slides', 'MAIN DECK', 'UPPER DECK', 'M1L', 'U3R', 'BULK', 'Cockpit', 'NO SLIDE', 'ARMED', 'Arm all slides'],
   'ground/services': ['Ground power (EXT)', 'Wheel chocks', 'NOT MODELLED'],
   'ground/push': ['Pushback', 'Nose left', 'Before pushback', '14 / 16', '3 OPEN'],
   'loading/payload': ['Economy', 'Forward hold', 'Load payload', 'Planned ZFW'],
   'loading/fuel': ['LEFT WING', 'FEED 2', 'TRIM', 'Start refuel'],
-  'loading/wb': ['Weight &amp; balance arrives in the next update'],
+  'loading/wb': ['CG (%MAC)', 'Weight &amp; balance unavailable', 'THS for take-off'],
   'cabin': ['Cabin layout', 'PREVIEW · applies in a later update', 'Fill rest economy'],
   'flight/perf': ['Top of descent', 'Take-off performance', 'NEXT UPDATE'],
   'flight/nav': ['Present position', 'X-Plane map', 'Chart viewer'],
@@ -53,6 +53,41 @@ var home = frames['home'];
 efb.apply(home, true);
 check(core.view().indexOf('lbl">CG</div><div class="val na">—') >= 0, 'CG unavailable on Home');
 check(core.view().indexOf('needs OFP trip fuel') >= 0, 'LW needs the OFP');
+
+/* Weight & balance present: CG on Home, scale + THS on the W&B tab. */
+var withCg = JSON.parse(JSON.stringify(frames['loading/wb']));
+withCg.weights.cg = {zfw: 30.8, gw: 35.5, ths: 3.6, flypad: true};
+efb.apply(withCg, true);
+var wbView = core.view();
+['ZFW 30.8', 'GW 35.5', 'T.O trim band 29–43 %', 'UP 3.6°', 'From the flyPad load'].forEach(function (s) {
+  check(wbView.indexOf(s) >= 0, 'W&B tab shows "' + s + '"');
+});
+withCg.weights.cg.ths = -0.2; withCg.weights.cg.flypad = false; efb.apply(withCg, true);
+check(core.view().indexOf('DN 0.2°') >= 0 && core.view().indexOf('assumed evenly filled') >= 0, 'nose-down THS and the assumed split');
+
+/* SimBrief OFP loaded: summary, fuel, step climbs, actions; LW from the trip fuel; pilot ID keypad. */
+var withOfp = JSON.parse(JSON.stringify(frames['ofp']));
+withOfp.ofp = {id: '123456', status: 'done', message: '', flight: 'QTR321', origin: 'YPAD', originRwy: '23', dest: 'LFPG',
+  destRwy: '26L', altn: 'EBBR', crzFl: 280, ci: 170, airNm: 8960, eteMin: 1012, route: 'AREPA1 AREPA A585 HLM',
+  steps: 'LANOP/FL300 KOZLI/FL400', taxi: 635, trip: 146952, cont: 7348, altnFuel: 4259, final: 2718, extra: 0, block: 161912,
+  zfw: 185245, tow: 346522, ldw: 199570, pax: 279, freight: 0};
+efb.apply(withOfp, true);
+var ofpView = core.view();
+['OFP LOADED', 'YPAD 23 → LFPG 26L', 'FL280 / 170', '16:52', 'LANOP/FL300 KOZLI/FL400', '161,912 kg', 'AREPA1 AREPA A585 HLM'].forEach(function (s) {
+  check(ofpView.indexOf(s) >= 0, 'OFP page shows "' + s + '"');
+});
+['simbrief fetch', 'simbrief fms', '~kp sbid'].forEach(function (k) { check(attrs(ofpView).indexOf(k) >= 0, 'OFP action ' + k); });
+attrs(ofpView).forEach(function (k) { allKeys[k.split(' ')[0]] = true; });
+var homeOfp = JSON.parse(JSON.stringify(frames['home'])); homeOfp.ofp = withOfp.ofp;
+efb.apply(homeOfp, true);
+check(core.view().indexOf('needs OFP trip fuel') < 0 && core.view().indexOf('>YPAD<') >= 0, 'Home shows the OFP and an LW');
+posted.length = 0;
+efb.apply(withOfp, true);
+core.activate('~kp sbid');
+check(core.keypad() && core.keypad().title === 'SimBrief pilot ID', 'pilot ID keypad');
+['1', '2', '3', '4', '5', '6'].forEach(function (k) { core.activate('~kp key ' + k); });
+core.activate('~kp key enter');
+check(posted.length === 1 && posted[0].action === 'simbrief id 123456', 'pilot ID posted: ' + JSON.stringify(posted));
 
 /* Keypad: typed payload, COM entry with a decimal point, cancel. */
 posted.length = 0;

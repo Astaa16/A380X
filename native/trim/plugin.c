@@ -72,7 +72,7 @@ static Command commands[]={
 static struct {
     XPLMDataRef raw[RAW_COUNT], out[OUT_COUNT];
     XPLMDataRef fbw_enabled, fbw_normal;
-    XPLMDataRef guidance_servo;
+    XPLMDataRef guidance_servo, avionics_ths;
     XPLMAvionicsID device;
     TrimState state;
     TrimInputs inputs;
@@ -111,7 +111,10 @@ static void read_inputs(void)
     in->bank_deg=rawf(BANK); in->nz=rawf(NZ); in->ias=rawf(IAS);
     in->radio_height_ft=rawf(AGL)*3.280839895; in->flaps=rawf(FLAPS);
     in->external_surfaces=rawi(EXTERNAL_SURFACES)!=0;
-    in->native_autopilot=rawi(NATIVE_AP)!=0;
+    /* An autopilot that trims itself: X-Plane's, or A380XAvionics', which flies pitch on the THS (it publishes
+     * a380x/xp12/fcu/ths_rate_deg_s). Unloading its elevator here would overwrite its THS every frame. */
+    if(!plugin.avionics_ths)plugin.avionics_ths=XPLMFindDataRef("a380x/xp12/fcu/ths_rate_deg_s");
+    in->native_autopilot=rawi(NATIVE_AP)!=0 || plugin.avionics_ths;
     if(!plugin.guidance_servo)plugin.guidance_servo=XPLMFindDataRef("a380x/xp12/fcu/servo_active");
     in->computer_active=plugin.guidance_servo && XPLMGetDatai(plugin.guidance_servo)!=0;
     in->law=plugin.law;

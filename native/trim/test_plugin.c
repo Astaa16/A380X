@@ -10,11 +10,15 @@ static Output outputs[OUT_COUNT];
 static char model[2048]="/fake/A380X-XP12/A380X-XP12.acf";
 static int device_alive,registrations,handlers,callbacks,writes,device_failure;
 static XPLMFlightLoop_f loop;
+static Raw servo,ths;
+static int ths_published;
 
 XPLMDataRef XPLMFindDataRef(const char *n)
 {
     int i;
     for(i=0;i<RAW_COUNT;i++)if(!strcmp(n,raw_names[i]))return &raw[i];
+    if(!strcmp(n,"a380x/xp12/fcu/servo_active"))return &servo;
+    if(ths_published && !strcmp(n,"a380x/xp12/fcu/ths_rate_deg_s"))return &ths;
     for(i=0;i<OUT_COUNT;i++)if(outputs[i].active && !strcmp(n,outputs[i].name))return &outputs[i];
     return NULL;
 }
@@ -98,6 +102,11 @@ int main(void)
     assert(raw[PITCH].f==old);
     set_law(NULL,TRIM_DIRECT);send(0,0);loop(.02f,0,6,NULL);send(0,2);assert(raw[PITCH].f>old);
     set_law(NULL,NAN);assert(plugin.law==TRIM_DIRECT);set_law(NULL,3);assert(plugin.law==TRIM_DIRECT);
+    /* AP auto-trim unloads our AP's elevator, unless the avionics AP flies pitch on the THS itself */
+    set_law(NULL,TRIM_NORMAL);servo.i=1;raw[ELEVATORS].values[8]=raw[ELEVATORS].values[9]=-3;
+    old=raw[PITCH].f;for(i=0;i<100;i++)loop(.02f,0,6,NULL);assert(raw[PITCH].f>old);
+    ths_published=1;old=raw[PITCH].f;for(i=0;i<100;i++)loop(.02f,0,6,NULL);assert(raw[PITCH].f==old);
+    servo.i=0;raw[ELEVATORS].values[8]=raw[ELEVATORS].values[9]=0;set_law(NULL,TRIM_DIRECT);
     raw[PAUSED].i=1;old=raw[PITCH].f;send(0,0);loop(.02f,0,7,NULL);assert(raw[PITCH].f==old);
     raw[PAUSED].i=0;loop(.02f,0,8,NULL);assert(raw[PITCH].f==old);
     strcpy(model,"/fake/OtherPlane/OtherPlane.acf");int previous=writes;

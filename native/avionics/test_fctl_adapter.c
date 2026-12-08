@@ -14,6 +14,7 @@
 #include <string.h>
 #include "XPLMDataAccess.h"
 #include "XPLMUtilities.h"
+#include "XPLMPlugin.h"
 #include "a380x_guidance.h"
 #define ARRAY_LEN(a) ((int)(sizeof(a)/sizeof((a)[0])))
 
@@ -47,7 +48,8 @@ static int sim_type(const char *name)
     if (strstr(name, "joy_mapped_axis_avail") || strstr(name, "acf_gear_type")) return xplmType_IntArray;
     if (strstr(name, "joy_mapped_axis_value") || strstr(name, "tire_steer") || strstr(name, "gear_xnodef")
         || strstr(name, "gear_znodef")) return xplmType_FloatArray;
-    if (strstr(name, "override") || strstr(name, "paused") || strstr(name, "replay") || strstr(name, "onground"))
+    if (strstr(name, "override") || strstr(name, "paused") || strstr(name, "replay") || strstr(name, "onground") ||
+        strstr(name, "auto_trimEQ") || strstr(name, "rel_airbus_direct"))
         return xplmType_Int;
     return xplmType_Float;
 }
@@ -138,6 +140,9 @@ static void afs_log(const char *format, ...)
     snprintf(afs_text + n, sizeof(afs_text) - n, "%s\n", format);
 }
 
+/* No A380XTrim plugin in the mock: the law trims under the AP. */
+XPLMPluginID XPLMFindPluginBySignature(const char *sig) { (void)sig; return XPLM_NO_PLUGIN_ID; }
+int XPLMIsPluginEnabled(XPLMPluginID id) { (void)id; return 0; }
 #include "a380x_fctl.inc"
 
 static void tick(int frames) { int i; for (i = 0; i < frames; ++i) fctl_update(0.05f); }
@@ -160,6 +165,7 @@ static void setup_sim(void)
     ref("sim/aircraft/view/acf_Vne")->value = 340; ref("sim/aircraft/view/acf_Mmo")->value = 0.89;
     ref("sim/flightmodel/failures/onground_any")->value = 1;
     ref("sim/flightmodel/forces/g_nrml")->value = 1;
+    ref("sim/aircraft/overflow/acf_auto_trimEQ")->value = 1;   /* as in the installed ACF */
     guidance_inputs.powered = 1;
     refs.side[0].air_valid = refs.side[0].attitude_valid = refs.side[0].radio_altitude_valid = 1;
     refs.side[0].radio_altitude_value = 0;
@@ -232,6 +238,25 @@ static void test_flight_law_channel(void)
     guidance.ap1 = 1; fcu.own_pitch = fcu.own_roll = 1; guidance.pitch_servo = 0.1;
     tick(1);
     assert(XPLMGetDataf(ref("sim/joystick/artstab_pitch_ratio")) == 0.0f && XPLMGetDataf(ref("sim/joystick/artstab_roll_ratio")) == 0.0f);
+    /* the AP pitches on the THS: its rate order moves elevator_trim both ways; no order, no motion */
+    {
+        float before = XPLMGetDataf(ref("sim/cockpit2/controls/elevator_trim")), up, down;
+        assert(XPLMGetDatai(ref("sim/aircraft/overflow/acf_auto_trimEQ")) == 1);
+        guidance.guidance_valid = 1; guidance.pitch_servo = 0; guidance.ths_rate_deg_s = 0.5; tick(1);
+        up = XPLMGetDataf(ref("sim/cockpit2/controls/elevator_trim")); assert(up > before);
+        assert(XPLMGetDatai(ref("sim/aircraft/overflow/acf_auto_trimEQ")) == 0);   /* X-Plane's auto-trim off under the THS AP */
+        assert(XPLMGetDatai(ref("sim/operation/failures/rel_airbus_direct")) == 6);   /* X-Plane's FBW pitch hold off */
+        guidance.ths_rate_deg_s = -0.5; tick(2);
+        down = XPLMGetDataf(ref("sim/cockpit2/controls/elevator_trim")); assert(down < up);
+        guidance.ths_rate_deg_s = 0; tick(1); assert(XPLMGetDataf(ref("sim/cockpit2/controls/elevator_trim")) == down);
+        /* another trimmer (X-Plane's auto-trim) moves it: the AP's position wins, nothing accumulates */
+        ref("sim/cockpit2/controls/elevator_trim")->value = down + 0.2f; ref("sim/aircraft/overflow/acf_auto_trimEQ")->value = 1;
+        tick(1); assert(XPLMGetDataf(ref("sim/cockpit2/controls/elevator_trim")) == down);
+        assert(XPLMGetDatai(ref("sim/aircraft/overflow/acf_auto_trimEQ")) == 0);
+        guidance.guidance_valid = 0; tick(1);
+        assert(XPLMGetDatai(ref("sim/aircraft/overflow/acf_auto_trimEQ")) == 1);   /* restored when the AP lets go */
+        assert(XPLMGetDatai(ref("sim/operation/failures/rel_airbus_direct")) == 0);
+    }
     guidance.ap1 = 0; fcu.own_pitch = fcu.own_roll = 0;
     ref("sim/joystick/yoke_pitch_ratio")->value = 0;
     /* auto-trim: nose-up elevator unloads into nose-up trim within the 2° up range */

@@ -43,6 +43,7 @@ enum {
     TERR_WATER,                          /* sea level, low-density cyan */
     TERR_UNKNOWN,                        /* no terrain data (probe missed: scenery not loaded), magenta */
     TERR_CAUTION, TERR_WARNING,          /* solid yellow / red threat areas (no TAWS alerting feeds them yet) */
+    TERR_WX_GREEN, TERR_WX_AMBER, TERR_WX_RED, TERR_WX_TURB,   /* weather radar (a380x_wxr.h): solid */
     TERR_CLASS_COUNT
 };
 enum { TERR_PAT_NONE, TERR_PAT_LOW, TERR_PAT_HIGH, TERR_PAT_WATER, TERR_PAT_SOLID };
@@ -56,7 +57,8 @@ static inline int terr_class_pattern(int c)
     case TERR_GREEN_LOW: case TERR_YELLOW_LOW: return TERR_PAT_LOW;
     case TERR_GREEN_HIGH: case TERR_YELLOW_HIGH: case TERR_RED_HIGH: case TERR_UNKNOWN: return TERR_PAT_HIGH;
     case TERR_WATER: return TERR_PAT_WATER;
-    case TERR_GREEN_SOLID: case TERR_CAUTION: case TERR_WARNING: return TERR_PAT_SOLID;
+    case TERR_GREEN_SOLID: case TERR_CAUTION: case TERR_WARNING:
+    case TERR_WX_GREEN: case TERR_WX_AMBER: case TERR_WX_RED: case TERR_WX_TURB: return TERR_PAT_SOLID;
     default: return TERR_PAT_NONE;
     }
 }
@@ -70,6 +72,10 @@ static inline uint32_t terr_class_rgb(int c)
     case TERR_RED_HIGH: case TERR_WARNING: return 0xff0000u;
     case TERR_WATER: return 0x00ffffu;
     case TERR_UNKNOWN: return 0xff94ffu;
+    case TERR_WX_GREEN: return 0x00ff00u;
+    case TERR_WX_AMBER: return 0xffff32u;
+    case TERR_WX_RED: return 0xff0000u;
+    case TERR_WX_TURB: return 0xff00ffu;
     default: return 0u;
     }
 }
@@ -614,6 +620,7 @@ typedef struct { double lat, lon; int level; } TerrThreat;
 
 typedef struct {
     int on;                            /* terrain drawn on this ND */
+    int wx;                            /* the raster is the weather radar's (a380x_wxr.h), not terrain */
     int phase, build_index, rev;       /* rev changes with every visible change (classes, box) */
     int visible_cells, data_cells, border_y;
     TerrGeometry geo;
@@ -733,6 +740,28 @@ static inline void terr_display_classify(TerrDisplay *d)
     terr_display_mark_threats(d);
 }
 
+/* The scan line of a built frame (TRANSITION): rows below the line take the new classes, bottom-up,
+ * TERR_SCAN_STEP_PX per TERR_TICK_S from y 720; IDLE once it reaches the top. 1 when a row changed. */
+static inline int terr_display_reveal(TerrDisplay *d, double now)
+{
+    int changed = 0;
+    if (d->phase == TERR_TRANSITION) {
+        int ticks = (int)floor((now - d->transition_start) / TERR_TICK_S) + 1, row;
+        int border = TERR_IMAGE_BOTTOM - TERR_SCAN_STEP_PX * ticks;
+        for (row = 0; row < d->geo.rows; ++row) {
+            int centre = d->geo.y0 + TERR_CELL_PX * row + TERR_CELL_PX / 2;
+            if (centre < border || centre >= d->border_y) continue;
+            if (memcmp(d->cls[row], d->next[row], (size_t)d->geo.cols)) {
+                memcpy(d->cls[row], d->next[row], (size_t)d->geo.cols);
+                changed = 1;
+            }
+        }
+        d->border_y = border;
+        if (border <= d->geo.y0) d->phase = TERR_IDLE;
+    }
+    return changed;
+}
+
 /* One simulator frame of an ND's terrain display. active: TERR selected and available for this ND,
  * mode/range: its EFIS selection, L: the elevation level of that range (NULL: none yet), now: monotonic
  * seconds, budget: cells built this frame. A new frame starts every TERR_CYCLE_S; once built it is
@@ -751,7 +780,7 @@ static inline int terr_display_update(TerrDisplay *d, int active, int mode, floa
         d->threats = threats; d->threat_count = threat_count;
         return 1;
     }
-    if (!d->on || d->geo.mode != g.mode || d->geo.range_nm != g.range_nm) {
+    if (!d->on || d->wx || d->geo.mode != g.mode || d->geo.range_nm != g.range_nm) {
         terr_display_reset(d);
         d->threats = threats; d->threat_count = threat_count;
         d->on = 1; d->geo = g; d->cycle_start = now - 2.0 * TERR_CYCLE_S;   /* start at once */
@@ -768,20 +797,7 @@ static inline int terr_display_update(TerrDisplay *d, int active, int mode, floa
         d->shown = d->pending;
         d->phase = TERR_TRANSITION; d->transition_start = now; d->border_y = TERR_IMAGE_BOTTOM + 1;
     }
-    if (d->phase == TERR_TRANSITION) {
-        int ticks = (int)floor((now - d->transition_start) / TERR_TICK_S) + 1, row;
-        int border = TERR_IMAGE_BOTTOM - TERR_SCAN_STEP_PX * ticks;
-        for (row = 0; row < d->geo.rows; ++row) {
-            int centre = d->geo.y0 + TERR_CELL_PX * row + TERR_CELL_PX / 2;
-            if (centre < border || centre >= d->border_y) continue;
-            if (memcmp(d->cls[row], d->next[row], (size_t)d->geo.cols)) {
-                memcpy(d->cls[row], d->next[row], (size_t)d->geo.cols);
-                changed = 1;
-            }
-        }
-        d->border_y = border;
-        if (border <= d->geo.y0) d->phase = TERR_IDLE;
-    }
+    changed |= terr_display_reveal(d, now);
     if (changed) ++d->rev;
     return changed;
 }

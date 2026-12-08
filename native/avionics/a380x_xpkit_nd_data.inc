@@ -78,10 +78,24 @@ static void xpkit_nd_json(XpKitJson *j) {
         if((leg->flags&A380X_LEGF_DISCONTINUITY)||!isfinite(leg->term_lat)||!isfinite(leg->term_lon))continue;
         xpkit_append(j,"%s{\"ident\":",count++?",":"");xpkit_string(j,leg->ident);
         xpkit_append(j,",\"lat\":%.10g,\"lon\":%.10g,\"active\":%s",leg->term_lat,leg->term_lon,n==plan->active_leg_index?"true":"false");
+        /* VD waypoint (xp-kit-nd/fmgc-vd-layer.js): predicted [NM ahead, ft, constraint met] and the constraint */
+        if(n>=plan->active_leg_index&&n<plan->pri.first_missed_appr_index&&n<fmsa_pred_feed.leg_pred_count) {
+            const A380XFplnWptPred *pr=&fmsa_leg_pred[n];
+            A380XFplnAltCstr c=a380x_fpln_eff_alt(leg);
+            if(pr->valid&&isfinite(pr->altitude_ft)&&isfinite(pr->dist_from_aircraft_nm)&&pr->dist_from_aircraft_nm>0)
+                xpkit_append(j,",\"vd\":[%.2f,%.0f,%d]",pr->dist_from_aircraft_nm,pr->altitude_ft,pr->alt_cstr_met?1:0);
+            if(c.desc&&strchr("@+-BCGHIJVXY",c.desc)&&isfinite(c.alt1_ft))
+                xpkit_append(j,",\"cst\":[\"%c\",%.0f,%.0f]",c.desc,c.alt1_ft,isfinite(c.alt2_ft)?c.alt2_ft:0.0);
+        }
         /* Only the native FMS's calculated straight segments are represented;
          * AF/RF/holds are not turned into invented straight guidance. */
-        if((leg->type==A380X_LEG_TF||leg->type==A380X_LEG_DF||leg->type==A380X_LEG_CF)&&isfinite(leg->start_lat)&&isfinite(leg->start_lon))
+        if((leg->type==A380X_LEG_TF||leg->type==A380X_LEG_DF||leg->type==A380X_LEG_CF)&&isfinite(leg->start_lat)&&isfinite(leg->start_lon)) {
+            double olat[4],olon[4];
+            int on=a380x_fpln_offset_polyline(plan,n,olat,olon);
             xpkit_append(j,",\"start\":[%.10g,%.10g]",leg->start_lat,leg->start_lon);
+            /* OFFSET (FCOM DSC-22-FMS-10-40-50): the ND shows the offset path solid, the plan dashed */
+            if(on>=2){xpkit_append(j,",\"ofs\":[");for(int q=0;q<on;++q)xpkit_append(j,"%s[%.10g,%.10g]",q?",":"",olat[q],olon[q]);xpkit_append(j,"]");}
+        }
         xpkit_append(j,"}");
     }
     xpkit_append(j,"],\"to\":");
@@ -89,11 +103,44 @@ static void xpkit_nd_json(XpKitJson *j) {
     if(to&&!(to->flags&A380X_LEGF_DISCONTINUITY)&&isfinite(to->term_lat)&&isfinite(to->term_lon)) {
         xpkit_append(j,"{\"ident\":");xpkit_string(j,to->ident);xpkit_append(j,",\"lat\":%.10g,\"lon\":%.10g}",to->term_lat,to->term_lon);
     }else xpkit_append(j,"null");
+    /* OFFSET flown: "OFST R05" (xp-kit-nd/fmgc-offset-layer.js) */
+    if(plan&&plan->offset.valid&&a380x_fmgc_outputs(&fmsa_fmgc)->offset_flying)
+        xpkit_append(j,",\"offset\":\"%c%02.0f\"",plan->offset.right?'R':'L',plan->offset.dist_nm);
     /* FMGC pseudo waypoints for the bundle's PseudoWaypointLayer (xp-kit-nd/fmgc-pwp-layer.js), see
      * a380x_fmgc_nd_pwp_json: on the path (lat/lon) or along the track (dist only); dist + alt feed the VD. */
     {
         char pseudo[2048];
         if(!a380x_fmgc_nd_pwp_json(fmsa_nd_pwp,fmsa_nd_pwp_count,pseudo,sizeof(pseudo)))snprintf(pseudo,sizeof(pseudo),"[]");
-        xpkit_append(j,",\"pseudo\":%s}",pseudo);
+        xpkit_append(j,",\"pseudo\":%s",pseudo);
+    }
+    /* Vertical display: the planned vertical path (FBW a32nx_fms_vertical_target_profile, xp-kit-nd/fmgc-vd-layer.js):
+     * the aircraft, then the predicted altitude at each waypoint and pseudo waypoint ahead, by distance [NM, ft]. */
+    {
+        double d[A380X_FPLN_MAX_ELEMENTS+A380X_FPLN_MAX_PWP+1],a[A380X_FPLN_MAX_ELEMENTS+A380X_FPLN_MAX_PWP+1];
+        int n=0,k;
+        if(plan&&isfinite(guidance_inputs.altitude_ft)) {
+            d[n]=0;a[n++]=guidance_inputs.altitude_ft;
+            for(k=plan->active_leg_index>0?plan->active_leg_index:0;k<plan->pri.count&&k<fmsa_pred_feed.leg_pred_count;++k) {
+                const A380XFplnWptPred *pr=&fmsa_leg_pred[k];
+                if(plan->pri.el[k].segment==A380X_SEG_MISSED)break;
+                if(pr->valid&&isfinite(pr->altitude_ft)&&isfinite(pr->dist_from_aircraft_nm)&&pr->dist_from_aircraft_nm>0){d[n]=pr->dist_from_aircraft_nm;a[n++]=pr->altitude_ft;}
+            }
+            for(k=0;k<fmsa_pred_feed.pwp_count&&k<A380X_FPLN_MAX_PWP;++k) {
+                const A380XFplnWptPred *pr=&fmsa_pred_feed.pwp[k].pred;
+                if(pr->valid&&isfinite(pr->altitude_ft)&&isfinite(pr->dist_from_aircraft_nm)&&pr->dist_from_aircraft_nm>0){d[n]=pr->dist_from_aircraft_nm;a[n++]=pr->altitude_ft;}
+            }
+            for(k=1;k<n;++k){double dk=d[k],ak=a[k];int m=k-1;while(m>=0&&d[m]>dk){d[m+1]=d[m];a[m+1]=a[m];--m;}d[m+1]=dk;a[m+1]=ak;}
+        }
+        xpkit_append(j,",\"vd\":[");
+        for(k=0;k<(n>1?n:0);++k)xpkit_append(j,"%s[%.2f,%.0f]",k?",":"",d[k],a[k]);
+        /* the aircraft's own trajectory in a selected vertical mode: the VD draws it solid, the FMS path dashed */
+        {
+            int vm=fmsa_fmgc_in.fg_vertical_mode,m=0;
+            if(plan&&!fmsa_fmgc_in.on_ground&&(vm==A380X_FMGC_VM_OP_CLB||vm==A380X_FMGC_VM_OP_DES||vm==A380X_FMGC_VM_VS_FPA))
+                m=a380x_fmgc_vd_trajectory(guidance_inputs.altitude_ft,fmsa_fmgc_in.vs_fpm,fmsa_fmgc_in.gs_kt,fmsa_fmgc_in.fcu_alt_ft,d,a);
+            xpkit_append(j,"],\"vda\":[");
+            for(k=0;k<m;++k)xpkit_append(j,"%s[%.2f,%.0f]",k?",":"",d[k],a[k]);
+        }
+        xpkit_append(j,"]}");
     }
 }

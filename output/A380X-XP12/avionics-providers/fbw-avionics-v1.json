@@ -474,6 +474,8 @@
     "a380x/xp12/elec/preset/expedite_toggle",
     "a380x/xp12/elec/bat_selector_left",
     "a380x/xp12/elec/bat_selector_right",
+    "a380x/xp12/elec/lights/nose_up",
+    "a380x/xp12/elec/lights/nose_down",
     "a380x/xp12/apu/start",
     "a380x/xp12/ovhd/ann_lt_up",
     "a380x/xp12/ovhd/ann_lt_down",
@@ -645,6 +647,10 @@
     "a380x/xp12/fcu/go_around_active",
     "a380x/xp12/fcu/land_capability",
     "a380x/xp12/fcu/yaw_servo_active",
+    "a380x/xp12/fcu/pitch_command_deg",
+    "a380x/xp12/fcu/pitch_servo",
+    "a380x/xp12/fcu/ths_rate_deg_s",
+    "a380x/xp12/fcu/vertical_mode",
     "a380x/xp12/fcu/ap1_pressed",
     "a380x/xp12/fcu/ap2_pressed",
     "a380x/xp12/fcu/fd_pressed",
@@ -881,6 +887,7 @@
     "a380x/xp12/adirs/ir1_heading_valid",
     "a380x/xp12/adirs/ir1_nav_locked",
     "a380x/xp12/adirs/ir1_aligning",
+    "a380x/xp12/adirs/ir1_excess_motion",
     "a380x/xp12/adirs/ir1_alignment_remaining",
     "a380x/xp12/adirs/ir1_heading_required",
     "a380x/xp12/adirs/ir1_heading_reminder",
@@ -905,6 +912,7 @@
     "a380x/xp12/adirs/ir2_heading_valid",
     "a380x/xp12/adirs/ir2_nav_locked",
     "a380x/xp12/adirs/ir2_aligning",
+    "a380x/xp12/adirs/ir2_excess_motion",
     "a380x/xp12/adirs/ir2_alignment_remaining",
     "a380x/xp12/adirs/ir2_heading_required",
     "a380x/xp12/adirs/ir2_heading_reminder",
@@ -929,6 +937,7 @@
     "a380x/xp12/adirs/ir3_heading_valid",
     "a380x/xp12/adirs/ir3_nav_locked",
     "a380x/xp12/adirs/ir3_aligning",
+    "a380x/xp12/adirs/ir3_excess_motion",
     "a380x/xp12/adirs/ir3_alignment_remaining",
     "a380x/xp12/adirs/ir3_heading_required",
     "a380x/xp12/adirs/ir3_heading_reminder",
@@ -979,6 +988,7 @@
     "a380x/xp12/adirs/adr3_tat_c",
     "a380x/xp12/adirs/adr3_overspeed",
     "a380x/xp12/adirs/on_batt",
+    "a380x/xp12/adirs/quick_align_status",
     "a380x/xp12/adirs/captain_ir_source",
     "a380x/xp12/adirs/captain_adr_source",
     "a380x/xp12/adirs/first_officer_ir_source",
@@ -1356,6 +1366,7 @@
     "a380x/xp12/elec/bat/current",
     "a380x/xp12/elec/bat/charge_ah",
     "a380x/xp12/elec/bat/selector",
+    "a380x/xp12/elec/lights/nose_switch",
     "a380x/xp12/elec/bat/display_volts",
     "a380x/xp12/elec/tr/potential",
     "a380x/xp12/elec/tr/current",
@@ -2017,11 +2028,11 @@
   "files": [
     {
       "path": "plugins/A380XAvionics/mac_x64/A380XAvionics.xpl",
-      "sha256": "e148ae14c2344e59d144807a3fd56d428b5e040e759174225b91dd7b081ef00b"
+      "sha256": "9a81ae2641ce2bf2cd3c6f3cc1164faf226c530fadb23701c99ab38348643729"
     },
     {
       "path": "plugins/A380XAvionics/win_x64/A380XAvionics.xpl",
-      "sha256": "c20acdc82f661824e9cd07898aab0b7bf797a1385059ca6b80c99743da70a869"
+      "sha256": "e12aff27f80fec5cbd834d63c91269f1cba6e1c60ff5e595184b73c304d047d0"
     },
     {
       "path": "plugins/A380XAvionics/sounds/priority_left.pcm",
@@ -2193,7 +2204,7 @@
     },
     {
       "path": "plugins/A380XAvionics/build-report.json",
-      "sha256": "216ecb1fc044e0b8963ad85f05e8fd586cc3f3861f14f0173aec99132784b666"
+      "sha256": "7170ed00ccaa61462003579d80e459664249118e880de21b05b7f29acd6c90ce"
     }
   ],
   "runtime_tested": false,

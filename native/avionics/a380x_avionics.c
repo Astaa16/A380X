@@ -41,6 +41,7 @@
 #include "XPLMUtilities.h"
 #include "XPLMNavigation.h"
 #include "XPLMScenery.h"
+#include "a380x_gl_batch.h"   /* batches the native screens' immediate-mode drawing; routes gl* calls below */
 
 #include "a380x_avionics_core.h"
 #include "a380x_du_scale.h"
@@ -258,6 +259,14 @@ static void read_side(Side *side, int powered)
 #include "a380x_fcu_adapter.inc"
 #include "a380x_autoland_adapter.inc"   /* localizer antenna distance for LAND / ROLL OUT */
 #include "a380x_efis.inc"
+/* 1 while the PFDs/NDs are drawn natively: always without xp-kit; with xp-kit, while the
+ * a380x/xp12/displays/native_pfd_nd switch is on (a380x_xpkit_adapter.inc) or no web renderer can run. */
+#if defined(A380X_XPKIT)
+static int display_native_pfd_nd;
+#define DISPLAY_NATIVE_ND display_native_pfd_nd
+#else
+#define DISPLAY_NATIVE_ND 1
+#endif
 #include "a380x_efis_nd.inc"
 #include "a380x_efis_airport.inc"
 #include "a380x_glareshield.inc"
@@ -286,12 +295,15 @@ static int xpkit_draw_sd(void);
 #include "a380x_engine_indications.inc"
 #include "a380x_sd_adapter.inc"
 #include "a380x_fms_adapter.inc"
+#include "a380x_perf_adapter.inc"      /* W&B CG, CPNY T.O REQUEST (after the FMS adapter) */
+#include "a380x_simbrief_uplink.inc"   /* SimBrief company F-PLN on MFD INIT (after the FMS adapter) */
 #include "a380x_hyd.inc"              /* A380 hydraulics (GREEN / YELLOW): after OVHD lamps, center right, FMS */
 #include "a380x_isis_adapter.inc"
 #include "a380x_rmp_adapter.inc"      /* RMP 1-3: FBW radio management panels, COM 1/2 and transponder */
 #include "a380x_cockpit_feedback.inc"
 #include "a380x_eng_fan.inc"          /* exterior fan rotation: N1 spin and windmilling */
 #include "a380x_wing_flex.inc"         /* FBW wing flex bend angles for the exterior wing OBJs */
+#include "a380x_eng_wobble.inc"        /* engine pylon wobble; reads the wing flex nodes */
 #include "a380x_eng_start.inc"        /* ENG START selector + FADEC automatic start (after the feedback selector) */ /* key travel, SWITCHING / SURV / ECAM CP lamps (after SD, ADIRS, FMS) */
 #include "a380x_fws_adapter.inc"
 #include "a380x_aurals.inc"            /* cockpit aurals: callouts, CRC, C-chord, stall, V1 (after FWS, FMS, guidance) */
@@ -306,7 +318,10 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
 {
     int i, running = 0, takeoff = 0;
     int powered;
-    float dt = elapsed_since_last_loop > 0.0f ? elapsed_since_last_loop : elapsed_since_last_call;
+    /* The time since THIS callback, as every other module here uses: the second value ("since any flight loop")
+     * fits the guidance freezing in flight (a dt > 1 s is rejected: AP never engaged, A/THR never active; the AFS
+     * status line now logs dt to confirm). */
+    float dt = elapsed_since_last_call > 0.0f ? elapsed_since_last_call : elapsed_since_last_loop;
     A380XFlightPhaseInputs phase_inputs;
     (void)counter;
     (void)refcon;
@@ -360,6 +375,8 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     /* FMC: any CDS supply (assumption, docs/ELEC_SYSTEM.md). */
     fmsa_update(dt, a380x_power_any(A380X_ELN_BIT(A380X_ELN_DC_ESS) | A380X_ELN_BIT(A380X_ELN_DC1) |
                                     A380X_ELN_BIT(A380X_ELN_DC2), powered)); /* native FMS, before guidance */
+    sbu_update();   /* SimBrief fetch / company F-PLN uplink */
+    perf_update();  /* weight & balance: FQMS CG for the FMS below and the FWS */
     memset(&phase_inputs, 0, sizeof(phase_inputs));
     phase_inputs.on_ground = XPLMGetDatai(refs.on_ground) != 0;
     phase_inputs.running_engines = running;
@@ -408,6 +425,7 @@ static float flight_loop(float elapsed_since_last_call, float elapsed_since_last
     engs_update();
     fan_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
     wf_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);
+    ew_update(elapsed_since_last_call > 0.0f ? elapsed_since_last_call : dt);   /* after wf_update: its node speeds */
     a380x_efb_update(dt);
     terrain_update();   /* TERRAIN on ND: before the xp-kit publication that carries its rasters */
     xpkit_update();
@@ -443,7 +461,7 @@ static int cds_overlay(int du, float x, float y, float w, float h)
         ewd_rect(&p, 89, 885, 35, 60, boot_blue);
     } else {
         ewd_text(&p, 384, 512, "SAFETY TEST IN PROGRESS", 28, GREEN, 1);
-        ewd_text(&p, 384, 553, "(MAX 30 SECONDS)", 28, GREEN, 1);
+        ewd_text(&p, 384, 553, "(MAX 40 SECONDS)", 28, GREEN, 1);
     }
     ewd_brightness = saved;
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
@@ -621,8 +639,11 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         unregister_outputs();
         return 0;
     }
+    if (fmsa_init()) sbu_init();
+    perf_init();
+    sbu_zfw_source = perf_zfw;
     if (!fmsa_init() || !mfda_init(&fmsa_fms, &fmsa_fms.msgs, &fmsa_host)) {
-        mfda_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); perf_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -656,6 +677,7 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
     engi_init();
     fan_init();
     wf_init();   /* before the aircraft OBJs bind a380x/xp12/wing/flex_* */
+    ew_init();   /* and a380x/xp12/eng/wobble_* */
     aurals_start();   /* cockpit aural samples (sounds/cockpit); silent if they are absent */
     if (!sda_init()) XPLMDebugString("A380X ECAM SD: registration failed; existing avionics remain available\n");
     /* Key-travel, selector and lamp datarefs before the aircraft OBJs bind them. */
@@ -679,13 +701,14 @@ PLUGIN_API int XPluginStart(char *name, char *signature, char *description)
         lgg_shutdown();
         isis_adapter_shutdown();
         engs_shutdown();
+        ew_shutdown();
         wf_shutdown();
         hyda_shutdown();
         cfb_shutdown();
         rmpa_shutdown();
         sda_shutdown();
         engi_shutdown();
-        mfda_shutdown(); fmsa_shutdown();
+        mfda_shutdown(); perf_shutdown(); sbu_shutdown(); fmsa_shutdown();
         adirs_window_shutdown(); adirs_shutdown();
         a380x_efb_shutdown();
         efis_airport_shutdown();
@@ -720,6 +743,7 @@ PLUGIN_API void XPluginStop(void)
     aurals_stop();
     fwsa_shutdown();
     fan_release();
+    ew_shutdown();
     wf_shutdown();
     eln_shutdown();
     elec_shutdown();
@@ -730,7 +754,7 @@ PLUGIN_API void XPluginStop(void)
     rmpa_shutdown();
     sda_shutdown();
     engi_shutdown();
-    mfda_shutdown(); fmsa_shutdown();
+    mfda_shutdown(); perf_shutdown(); sbu_shutdown(); fmsa_shutdown();
     adirs_window_shutdown(); adirs_shutdown();
     ewd_font_shutdown();
     terrain_gl_shutdown();

@@ -141,7 +141,9 @@ static void surv_controls_page(MfdPageContext *ctx)
     static const char *const wxr_lab[6] = {"WXR", "PRED W/S", "TURB", "GAIN", "MODE", "WX ON VD"};
     static const char *const wxr_true[6] = {"AUTO", "AUTO", "AUTO", "AUTO", "WX", "AUTO"};
     static const char *const wxr_false[6] = {"OFF", "OFF", "OFF", "MAN", "MAP", "OFF"};
-    static const int wxr_state[6] = {0, 0, 0, 1, 1, 0}; /* FBW initial WXR states */
+    /* [PORT] the weather radar (docs/ND_WXR.md) runs in AUTO with TURB AUTO, AUTO gain, WX mode; the
+     * buttons show that state and stay disabled (no manual WXR control yet). */
+    static const int wxr_state[6] = {1, 0, 1, 1, 1, 0};
     static const float wxr_cx[3] = {358.88f, 499.04f, 639.36f};
     static const char *const taws_lab[4] = {"TERR SYS", "GPWS", "G/S MODE", "FLAP MODE"};
     static const float taws_cx[4] = {130.36f, 300.52f, 420.68f, 547.27f};
@@ -185,8 +187,8 @@ static void surv_controls_page(MfdPageContext *ctx)
     mfd_draw_fill_rect(dl, mfd_rect(766.0f, 138.0f, 2.0f, 207.0f), MFD_COL_LIGHT_GREY);
     mfd_draw_fill_rect(dl, mfd_rect(0.0f, 426.0f, 768.0f, 2.0f), MFD_COL_LIGHT_GREY);
 
-    /* ---- Section 2: WXR (438..733), failed in the port [FBW wxrFailed = true] ---- */
-    surv_heading(ui, 188.9f, 460.4f, "WXR", 1);
+    /* ---- Section 2: WXR (438..733): available with WXR/TAWS SYS 1 or 2 (docs/ND_WXR.md) ---- */
+    surv_heading(ui, 188.9f, 460.4f, "WXR", sys < 1 || sys > 2);
     mfd_text(ui, 39.95f, 565.2f, MFD_ANCHOR_LEFT, 24.0f, MFD_COL_WHITE, "ELEVN/TILT");
     mfd_radio_group(ui, CID(7), 49.95f, 570.0f, 130.5f, elevn, 3, 0, 0x7u, MFD_COL_GREEN, 10.0f);
     for (k = 0; k < 6; ++k) {
